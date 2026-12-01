@@ -77,6 +77,12 @@ export interface PlayerState {
   wins: number;
   losses: number;
   premiumActive: boolean;
+  title?: string;
+  role?: string;
+  isMod?: boolean;
+  isStaff?: boolean;
+  isAdmin?: boolean;
+  guildId?: string | null;
   rankTitle?: string;
   stats: PlayerStats;
   inventory: InventoryStack[];
@@ -111,6 +117,11 @@ export const EMPTY_PLAYER_STATE: PlayerState = {
   wins: 0,
   losses: 0,
   premiumActive: false,
+  role: undefined,
+  isMod: false,
+  isStaff: false,
+  isAdmin: false,
+  guildId: null,
   stats: { str: 0, agi: 0, int: 0, def: 0, lck: 0 },
   inventory: [],
   equippedGear: {},
@@ -156,9 +167,10 @@ export function isSafeImageUrl(rawUrl: string): boolean {
 }
 
 /**
- * Re-bases legacy item/avatar/banner hosts (animeastral.qzz.io / play.astral.qzz.io)
- * and Bot-hosted /assets or /uploads paths through the same-origin /bot-proxy
- * so item plates, season banners, PFPs, and avatars load without cross-origin blocks.
+ * Re-bases legacy item/avatar/banner/guild hosts (animeastral.qzz.io / play.astral.qzz.io)
+ * and Bot-hosted /assets, /uploads, or /api paths through the same-origin /bot-proxy
+ * so artwork, season banners, PFPs, avatars, and guild images load cleanly with redirects
+ * and query parameters (?type=banner, ?type=pfp) intact.
  */
 export function resolveItemArtUrl(rawUrl: string | null | undefined, apiBase: string): string {
   const s = String(rawUrl ?? '').trim();
@@ -167,9 +179,35 @@ export function resolveItemArtUrl(rawUrl: string | null | undefined, apiBase: st
   const isCustomBase = Boolean(cleanBase && cleanBase !== DEFAULT_BOT_API_URL);
   const proxySuffix = isCustomBase ? `?botBase=${encodeURIComponent(cleanBase)}` : '';
 
+  const buildProxiedApiPath = (pathWithSearch: string): string => {
+    const cleanPath = pathWithSearch.split('#')[0];
+    if (!isCustomBase) return `/bot-proxy${cleanPath}`;
+    const sep = cleanPath.includes('?') ? '&' : '?';
+    return `/bot-proxy${cleanPath}${sep}botBase=${encodeURIComponent(cleanBase)}`;
+  };
+
   const plateMatch = /^(?:https?:)?\/\/[^/]+(\/(?:assets|uploads)\/[^?#]+)/i.exec(s);
   if (plateMatch) {
     return `/bot-proxy${plateMatch[1]}${proxySuffix}`;
+  }
+
+  const apiHostMatch = /^(?:https?:)?\/\/([^/]+)(\/api\/[^#]+)$/i.exec(s);
+  if (apiHostMatch) {
+    const host = apiHostMatch[1].toLowerCase();
+    let baseHost = '';
+    try {
+      baseHost = cleanBase ? new URL(cleanBase).host.toLowerCase() : '';
+    } catch {
+      baseHost = '';
+    }
+    if (
+      host === 'animeastral.qzz.io' ||
+      host === 'play.astral.qzz.io' ||
+      host === 'astral-bot-production-afb0.up.railway.app' ||
+      (baseHost && host === baseHost)
+    ) {
+      return buildProxiedApiPath(apiHostMatch[2]);
+    }
   }
 
   if (/^\.?\/?(?:assets|uploads)\//.test(s)) {
@@ -178,10 +216,18 @@ export function resolveItemArtUrl(rawUrl: string | null | undefined, apiBase: st
     return `/bot-proxy${rel}${proxySuffix}`;
   }
 
+  if (/^\.?\/?api\//.test(s)) {
+    const rel = `/${s.replace(/^\.?\//, '')}`;
+    return buildProxiedApiPath(rel);
+  }
+
   if (cleanBase && s.startsWith(`${cleanBase}/`)) {
     const rel = s.slice(cleanBase.length);
     if (/^\/(?:assets|uploads)\//.test(rel)) {
       return `/bot-proxy${rel.split('?')[0]}${proxySuffix}`;
+    }
+    if (/^\/api\//.test(rel)) {
+      return buildProxiedApiPath(rel);
     }
   }
 
@@ -190,9 +236,13 @@ export function resolveItemArtUrl(rawUrl: string | null | undefined, apiBase: st
   }
   if (cleanBase) {
     const rel = `${s.startsWith('/') ? '' : '/'}${s}`;
-    return /^\/(?:assets|uploads)\//.test(rel)
-      ? `/bot-proxy${rel}${proxySuffix}`
-      : `${cleanBase}${rel}`;
+    if (/^\/(?:assets|uploads)\//.test(rel)) {
+      return `/bot-proxy${rel}${proxySuffix}`;
+    }
+    if (/^\/api\//.test(rel)) {
+      return buildProxiedApiPath(rel);
+    }
+    return `${cleanBase}${rel}`;
   }
   return s;
 }
@@ -351,3 +401,167 @@ export function formatSeasonTagline(
 export function getAccountNavLabel(signedIn: boolean): 'Profile' | 'Sign in' {
   return signedIn ? 'Profile' : 'Sign in';
 }
+
+export const ARMOR_SET_SLOTS = [
+  'helmet',
+  'chestplate',
+  'boots',
+  'weapon',
+  'offhand',
+  'tool',
+] as const;
+
+export type ArmorSetSlot = (typeof ARMOR_SET_SLOTS)[number];
+
+export function normalizeEquipSlot(rawSlot?: string | null, itemType?: string | null): string | null {
+  const s = String(rawSlot ?? '').trim().toLowerCase();
+  if (s === 'helmet' || s === 'helm' || s === 'head') return 'helmet';
+  if (s === 'chestplate' || s === 'chest' || s === 'armor' || s === 'body') return 'chestplate';
+  if (s === 'boots' || s === 'boot' || s === 'feet' || s === 'greaves') return 'boots';
+  if (s === 'weapon' || s === 'sword' || s === 'bow' || s === 'spear' || s === 'staff') return 'weapon';
+  if (s === 'offhand' || s === 'shield' || s === 'relic' || s === 'accessory') return 'offhand';
+  if (s === 'tool' || s === 'pickaxe' || s === 'rod') return 'tool';
+  if (s) return s;
+
+  const t = String(itemType ?? '').trim().toLowerCase();
+  if (t === 'weapon') return 'weapon';
+  if (t === 'tool') return 'tool';
+  return null;
+}
+
+export function resolveInventoryStackWithCatalog(
+  stack: InventoryStack,
+  catalog: readonly ShopEntry[] = []
+): InventoryStack {
+  const match = catalog.find(
+    (c) =>
+      c.id === stack.id ||
+      c.name.toLowerCase() === stack.name.toLowerCase()
+  );
+  const rawSlot = stack.slot ?? match?.slot ?? null;
+  const resolvedSlot = normalizeEquipSlot(rawSlot, stack.type || match?.type);
+  return {
+    ...stack,
+    slot: stack.slot ?? resolvedSlot,
+    image: stack.image || match?.image,
+    description: stack.description || match?.desc,
+    statBonuses: stack.statBonuses ?? match?.statBonuses ?? null,
+    rarity: stack.rarity || match?.rarity || 'common',
+    type: stack.type || match?.type || 'item',
+  };
+}
+
+export function canDropItemOnSlot(
+  stack: InventoryStack,
+  targetSlot: string,
+  catalog: readonly ShopEntry[] = []
+): { allowed: boolean; targetSlot: string; expectedSlot: string | null } {
+  const enriched = resolveInventoryStackWithCatalog(stack, catalog);
+  const expected = normalizeEquipSlot(enriched.slot, enriched.type);
+  const normalizedTarget = normalizeEquipSlot(targetSlot, targetSlot) ?? targetSlot.toLowerCase();
+  return {
+    allowed: Boolean(expected && expected === normalizedTarget),
+    targetSlot: normalizedTarget,
+    expectedSlot: expected,
+  };
+}
+
+export function sumEquippedStatBonuses(
+  equippedGear: Record<string, InventoryStack | null>
+): Record<string, number> {
+  const totals: Record<string, number> = {};
+  for (const item of Object.values(equippedGear)) {
+    if (!item?.statBonuses) continue;
+    for (const [k, v] of Object.entries(item.statBonuses)) {
+      const n = Number(v);
+      if (Number.isFinite(n) && n !== 0) {
+        totals[k] = (totals[k] ?? 0) + n;
+      }
+    }
+  }
+  return totals;
+}
+
+export interface StatDeltaEntry {
+  stat: string;
+  current: number;
+  next: number;
+  delta: number;
+}
+
+const STAT_KEY_ORDER = ['str', 'agi', 'int', 'def', 'lck', 'maxHp', 'maxMp', 'atk'];
+
+export function computeEquipStatDelta(
+  candidate: InventoryStack,
+  currentlyEquipped?: InventoryStack | null
+): StatDeltaEntry[] {
+  const nextStats = candidate.statBonuses ?? {};
+  const prevStats = currentlyEquipped?.statBonuses ?? {};
+  const allKeys = new Set<string>([
+    ...Object.keys(prevStats),
+    ...Object.keys(nextStats),
+  ]);
+  const sortedKeys = Array.from(allKeys).sort((a, b) => {
+    const ia = STAT_KEY_ORDER.indexOf(a);
+    const ib = STAT_KEY_ORDER.indexOf(b);
+    if (ia !== -1 && ib !== -1) return ia - ib;
+    if (ia !== -1) return -1;
+    if (ib !== -1) return 1;
+    return a.localeCompare(b);
+  });
+
+  const entries: StatDeltaEntry[] = [];
+  for (const stat of sortedKeys) {
+    const current = Number(prevStats[stat] ?? 0);
+    const next = Number(nextStats[stat] ?? 0);
+    if (!Number.isFinite(current) || !Number.isFinite(next)) continue;
+    if (current === 0 && next === 0) continue;
+    entries.push({ stat, current, next, delta: next - current });
+  }
+  return entries;
+}
+
+export interface ShopPurchaseEligibility {
+  canBuy: boolean;
+  levelLocked: boolean;
+  insufficientFunds: boolean;
+  currencyLabel: 'Solars' | 'Gems';
+  missingAmount: number;
+  reason?: string;
+}
+
+export function checkShopPurchaseEligibility(
+  item: Pick<ShopEntry, 'price' | 'currency' | 'levelReq'>,
+  player: Pick<PlayerState, 'signedIn' | 'level' | 'solars' | 'gems'>
+): ShopPurchaseEligibility {
+  const currencyLabel = item.currency === 'gems' ? 'Gems' : 'Solars';
+  if (!player.signedIn) {
+    return {
+      canBuy: true,
+      levelLocked: false,
+      insufficientFunds: false,
+      currencyLabel,
+      missingAmount: 0,
+    };
+  }
+  const levelLocked = player.level < item.levelReq;
+  const balance = item.currency === 'gems' ? player.gems : player.solars;
+  const missingAmount = Math.max(0, item.price - balance);
+  const insufficientFunds = missingAmount > 0;
+  let reason: string | undefined;
+  if (levelLocked) {
+    reason = `Requires Lv ${item.levelReq}`;
+  } else if (insufficientFunds) {
+    reason = `Need ${missingAmount.toLocaleString('en-US')} more ${currencyLabel}`;
+  }
+  return {
+    canBuy: !levelLocked && !insufficientFunds,
+    levelLocked,
+    insufficientFunds,
+    currencyLabel,
+    missingAmount,
+    reason,
+  };
+}
+
+

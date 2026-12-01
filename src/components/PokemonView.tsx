@@ -8,7 +8,7 @@ import {
   type PokemonStarter,
 } from '../data/botData';
 import type { PlayerState } from '../engine/gameRules';
-import { ELEMENT_META, GoldIcon, PokemonArtwork } from './Icons';
+import { ELEMENT_META, GoldIcon, GoldSwirlCrest, PokemonArtwork } from './Icons';
 
 interface PokemonViewProps {
   state: PlayerState;
@@ -36,6 +36,7 @@ export function PokemonView({ state, regions, starters, onRequireLogin, onBack }
     null
   );
   const [pokeCache, setPokeCache] = useState<Record<number, PokeApiDetail>>({});
+  const [pokeFailed, setPokeFailed] = useState<Record<number, boolean>>({});
   const [searchingPoke, setSearchingPoke] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -53,13 +54,12 @@ export function PokemonView({ state, regions, starters, onRequireLogin, onBack }
   useEffect(() => {
     if (!selectedDex) return;
     const dex = selectedDex.dexId;
-    if (pokeCache[dex]) return;
+    if (pokeCache[dex] || pokeFailed[dex]) return;
 
     const controller = new AbortController();
     fetch(`https://pokeapi.co/api/v2/pokemon/${dex}`, { signal: controller.signal })
-      .then((r) => (r.ok ? r.json() : null))
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error('not-ok'))))
       .then((data) => {
-        if (!data) return;
         const info: PokeApiDetail = {
           id: data.id,
           name: data.name,
@@ -76,10 +76,13 @@ export function PokemonView({ state, regions, starters, onRequireLogin, onBack }
         };
         setPokeCache((prev) => ({ ...prev, [dex]: info }));
       })
-      .catch(() => {});
+      .catch((err) => {
+        if (err instanceof Error && err.name === 'AbortError') return;
+        setPokeFailed((prev) => ({ ...prev, [dex]: true }));
+      });
 
     return () => controller.abort();
-  }, [selectedDex, pokeCache]);
+  }, [selectedDex, pokeCache, pokeFailed]);
 
   const handleSearchPokeApi = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -128,56 +131,80 @@ export function PokemonView({ state, regions, starters, onRequireLogin, onBack }
   const activeInfo = selectedDex ? pokeCache[selectedDex.dexId] : undefined;
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={onBack}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white/[0.06] hover:bg-white/[0.12] text-xs font-bold text-[var(--ink)] cursor-pointer transition-colors shrink-0"
+    <div className="space-y-6 pb-6">
+      {/* Engraved Full-Bleed Pokemon Hero */}
+      <section
+        aria-label="Pokemon and Sinnoh League"
+        className="relative w-full overflow-hidden pt-5 sm:pt-7 pb-6 sm:pb-8"
+      >
+        <div
+          className="absolute inset-0 pointer-events-none"
+          style={{
+            background:
+              'radial-gradient(ellipse 68% 95% at 78% 36%, rgba(255, 138, 61, 0.2), rgba(79, 179, 255, 0.1) 44%, transparent 74%), linear-gradient(180deg, rgba(10,9,8,0.22) 0%, transparent 45%, var(--bg) 100%)',
+          }}
+          aria-hidden="true"
+        />
+        <GoldSwirlCrest
+          variant="ember"
+          className="absolute right-0 top-1/2 -translate-y-1/2 w-[360px] sm:w-[460px] h-auto opacity-60"
+        />
+
+        <div className="relative z-10 max-w-6xl mx-auto px-4 sm:px-6 flex flex-wrap items-end justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={onBack}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-black/55 hover:bg-black/75 backdrop-blur-md border border-white/15 text-xs font-bold text-white cursor-pointer transition-colors shrink-0"
+            >
+              <GoldIcon name="back" className="w-4 h-4 text-[var(--gold1)]" />
+              Back
+            </button>
+            <div>
+              <span className="text-[11px] font-bold uppercase tracking-[0.16em] text-[#FFAA6D]">
+                PokeAPI &amp; Sinnoh League
+              </span>
+              <h1 className="text-2xl sm:text-4xl font-extrabold tracking-tight">
+                Pokemon &amp; Sinnoh League
+              </h1>
+              <p className="text-xs text-[var(--muted)] mt-0.5">
+                Powered by PokeAPI &amp; Astral Bot Regions ({regions.length || 9} regions)
+              </p>
+            </div>
+          </div>
+
+          <div
+            className="inline-flex p-1 rounded-full bg-[var(--surface)]/90 backdrop-blur-md border border-[var(--border-soft)]"
+            role="tablist"
+            aria-label="Pokemon sections"
           >
-            <GoldIcon name="back" className="w-4 h-4 text-[var(--gold-ink)]" />
-            Back
-          </button>
-          <div>
-            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
-              Pokemon &amp; Sinnoh League
-            </h1>
-            <p className="text-xs text-[var(--muted)] mt-0.5">
-              Powered by PokeAPI &amp; Astral Bot Regions ({regions.length || 9} regions)
-            </p>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={subTab === 'dex'}
+              onClick={() => setSubTab('dex')}
+              className={`px-5 py-2 rounded-full text-sm font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                subTab === 'dex' ? 'gold-fill' : 'text-[var(--muted)] hover:text-[var(--ink)]'
+              }`}
+            >
+              Pokedex &amp; Starters
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={subTab === 'league'}
+              onClick={() => setSubTab('league')}
+              className={`px-5 py-2 rounded-full text-sm font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                subTab === 'league' ? 'gold-fill' : 'text-[var(--muted)] hover:text-[var(--ink)]'
+              }`}
+            >
+              Sinnoh League ({LEAGUE_MASTERS.length})
+            </button>
           </div>
         </div>
+      </section>
 
-        <div
-          className="inline-flex p-1 rounded-full bg-white/[0.05]"
-          role="tablist"
-          aria-label="Pokemon sections"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={subTab === 'dex'}
-            onClick={() => setSubTab('dex')}
-            className={`px-5 py-2 rounded-full text-sm font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-              subTab === 'dex' ? 'gold-fill' : 'text-[var(--muted)] hover:text-[var(--ink)]'
-            }`}
-          >
-            Pokedex &amp; Starters
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={subTab === 'league'}
-            onClick={() => setSubTab('league')}
-            className={`px-5 py-2 rounded-full text-sm font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-              subTab === 'league' ? 'gold-fill' : 'text-[var(--muted)] hover:text-[var(--ink)]'
-            }`}
-          >
-            Sinnoh League ({LEAGUE_MASTERS.length})
-          </button>
-        </div>
-      </div>
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 space-y-6">
 
       {subTab === 'dex' ? (
         <div className="space-y-6">
@@ -190,9 +217,12 @@ export function PokemonView({ state, regions, starters, onRequireLogin, onBack }
               id="pokeapi-search"
               type="search"
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                if (!e.target.value.trim()) setSearchError(null);
+              }}
               placeholder="Search any Pokemon on PokeAPI (e.g. lucario, garchomp, 448)..."
-              className="flex-1 px-4 py-2.5 rounded-full bg-[#0a0908] text-sm text-[var(--ink)] placeholder:text-[var(--muted)] border border-white/[0.08]"
+              className="flex-1 px-4 py-2.5 rounded-full bg-[var(--card)] text-sm text-[var(--ink)] placeholder:text-[var(--muted)] border border-[var(--border-soft)]"
             />
             <button
               type="submit"
@@ -231,7 +261,7 @@ export function PokemonView({ state, regions, starters, onRequireLogin, onBack }
                     key={s.dexId}
                     type="button"
                     onClick={() => setSelectedDex({ dexId: s.dexId, name: s.name })}
-                    className="rounded-2xl bg-[#0a0908] p-3 flex flex-col items-center text-center cursor-pointer hover:-translate-y-0.5 transition-transform"
+                    className="rounded-2xl bg-[var(--card)] border border-[var(--border-soft)] p-3 flex flex-col items-center text-center cursor-pointer hover:-translate-y-0.5 transition-transform"
                   >
                     <PokemonArtwork dexId={s.dexId} name={s.name} className="w-16 h-16" />
                     <span className="text-xs font-bold truncate max-w-full mt-1">{s.name}</span>
@@ -258,7 +288,7 @@ export function PokemonView({ state, regions, starters, onRequireLogin, onBack }
                     className={`px-4 py-2 rounded-full text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
                       active
                         ? 'gold-fill'
-                        : 'bg-[#0a0908] text-[var(--muted)] hover:text-[var(--ink)]'
+                        : 'bg-[var(--card)] border border-[var(--border-soft)] text-[var(--muted)] hover:text-[var(--ink)]'
                     }`}
                   >
                     {el !== 'all' && <GoldIcon name={ELEMENT_META[el].icon} className="w-3.5 h-3.5" />}
@@ -278,9 +308,9 @@ export function PokemonView({ state, regions, starters, onRequireLogin, onBack }
                     key={mon.dexId}
                     type="button"
                     onClick={() => setSelectedDex({ dexId: mon.dexId, name: mon.name, fallbackMon: mon })}
-                    className="rounded-3xl p-4 sm:p-5 text-left relative transition-transform hover:-translate-y-0.5 cursor-pointer flex flex-col items-center overflow-hidden"
+                    className="rounded-3xl p-4 sm:p-5 text-left relative transition-transform hover:-translate-y-0.5 cursor-pointer flex flex-col items-center overflow-hidden border border-[var(--border-soft)]"
                     style={{
-                      background: `radial-gradient(circle at 50% 20%, ${meta.color}22 0%, #0a0908 72%)`,
+                      background: `radial-gradient(circle at 50% 20%, ${meta.color}22 0%, var(--card) 72%)`,
                     }}
                   >
                     <span className="absolute top-3.5 left-4 text-xs text-[var(--muted)] tabular-nums">
@@ -291,7 +321,13 @@ export function PokemonView({ state, regions, starters, onRequireLogin, onBack }
                     <div className="text-xs text-[var(--muted)] mt-1 flex items-center gap-1.5 tabular-nums">
                       <span>{mon.role}</span>
                       <span aria-hidden="true">·</span>
-                      <span style={{ color: meta.color }} className="font-semibold">
+                      <span
+                        style={{
+                          ['--el-light' as string]: meta.dark,
+                          ['--el-dark' as string]: meta.color,
+                        }}
+                        className="font-semibold text-[var(--el-light)] dark:text-[var(--el-dark)]"
+                      >
                         {meta.label}
                       </span>
                     </div>
@@ -307,7 +343,7 @@ export function PokemonView({ state, regions, starters, onRequireLogin, onBack }
           {LEAGUE_MASTERS.map((m) => (
             <div
               key={m.stage}
-              className="rounded-3xl bg-[#0a0908] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+              className="rounded-3xl bg-[var(--card)] border border-[var(--border-soft)] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
             >
               <div className="flex items-center gap-4 min-w-0">
                 <PokemonArtwork
@@ -387,6 +423,14 @@ export function PokemonView({ state, regions, starters, onRequireLogin, onBack }
                     </p>
                   )}
                 </>
+              ) : pokeFailed[selectedDex.dexId] ? (
+                selectedDex.fallbackMon ? (
+                  <p className="text-xs text-[#9A9283] mt-1 capitalize">
+                    {selectedDex.fallbackMon.role} · {ELEMENT_META[selectedDex.fallbackMon.element].label} · Lv {selectedDex.fallbackMon.level}
+                  </p>
+                ) : (
+                  <p className="text-xs text-[#9A9283] mt-1">Live PokeAPI details unavailable right now.</p>
+                )
               ) : (
                 <p className="text-xs text-[#9A9283] mt-1">Loading PokeAPI details...</p>
               )}
@@ -413,10 +457,39 @@ export function PokemonView({ state, regions, starters, onRequireLogin, onBack }
                   </div>
                 ))}
               </div>
+            ) : pokeFailed[selectedDex.dexId] && selectedDex.fallbackMon ? (
+              <div className="mt-5 space-y-2.5">
+                {(
+                  [
+                    ['hp', selectedDex.fallbackMon.hp],
+                    ['atk', selectedDex.fallbackMon.atk],
+                    ['def', selectedDex.fallbackMon.def],
+                    ['spd', selectedDex.fallbackMon.spd],
+                  ] as const
+                ).map(([label, val]) => (
+                  <div
+                    key={label}
+                    className="grid grid-cols-[64px_1fr_36px] gap-3 items-center text-xs tabular-nums"
+                  >
+                    <span className="text-[#9A9283] font-semibold uppercase">{label}</span>
+                    <div className="h-2 rounded-full bg-[#2A2620] overflow-hidden">
+                      <div
+                        className="h-full rounded-full"
+                        style={{
+                          width: `${Math.min(100, Math.round((val / 160) * 100))}%`,
+                          background: 'var(--gold-grad)',
+                        }}
+                      />
+                    </div>
+                    <span className="font-bold text-right">{val}</span>
+                  </div>
+                ))}
+              </div>
             ) : null}
           </div>
         )}
       </dialog>
+      </div>
     </div>
   );
 }

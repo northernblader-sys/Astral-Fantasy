@@ -1,5 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import type { BotMetaBoard, LeaderboardEntry } from '../data/botData';
+import {
+  getEffectivePlayerCosmetics,
+  getGoldTagById,
+  resolvePlayerAccessTier,
+  resolvePlayerRoleBadge,
+  type PlayerCosmetics,
+} from '../data/goldStylePack';
 import type { PlayerState } from '../engine/gameRules';
 import {
   fetchBotLeaderboard,
@@ -7,12 +14,14 @@ import {
   searchBotPlayers,
   type LookupAccountResult,
 } from '../services/botApi';
-import { GoldIcon, PlayerAvatarImg } from './Icons';
+import { GoldTagChip, StyledPlayerName } from './GoldElements';
+import { GoldIcon, GoldSwirlCrest, PlayerAvatarImg } from './Icons';
 
 interface LeaderboardViewProps {
   state: PlayerState;
   initialRows: LeaderboardEntry[];
   boards?: BotMetaBoard[];
+  playerStyles?: Record<string, PlayerCosmetics>;
   onBack: () => void;
   onOpenPlayer: (uid: string, lookupFallback?: LookupAccountResult | null) => void;
 }
@@ -29,44 +38,61 @@ export function LeaderboardView({
   state,
   initialRows,
   boards,
+  playerStyles,
   onBack,
   onOpenPlayer,
 }: LeaderboardViewProps) {
   const boardTabs = boards && boards.length > 0 ? boards : DEFAULT_BOARDS;
   const [activeBoard, setActiveBoard] = useState<string>('wealth');
   const [rows, setRows] = useState<LeaderboardEntry[]>(initialRows);
+  const [rowsBoard, setRowsBoard] = useState<string>('wealth');
   const [youRow, setYouRow] = useState<LeaderboardEntry | null>(null);
   const [loading, setLoading] = useState(false);
+  const [boardError, setBoardError] = useState<string | null>(null);
+  const [retryNonce, setRetryNonce] = useState(0);
 
   const [searchInput, setSearchInput] = useState('');
   const [searching, setSearching] = useState(false);
   const [searchSubmitted, setSearchSubmitted] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
   const [searchMatches, setSearchMatches] = useState<LeaderboardEntry[]>([]);
   const [lookupFallback, setLookupFallback] = useState<LookupAccountResult | null>(null);
 
   useEffect(() => {
-    if (activeBoard === 'wealth' && initialRows.length > 0 && rows.length === 0) {
+    if (activeBoard === 'wealth' && initialRows.length > 0 && rows.length === 0 && !boardError) {
       setRows(initialRows);
+      setRowsBoard('wealth');
     }
-  }, [activeBoard, initialRows, rows.length]);
+  }, [activeBoard, boardError, initialRows, rows.length]);
 
   useEffect(() => {
     let active = true;
     setLoading(true);
+    setBoardError(null);
+    if (rowsBoard !== activeBoard) {
+      setRows(activeBoard === 'wealth' ? initialRows : []);
+      setYouRow(null);
+    }
+
     fetchBotLeaderboard(state.settings.botApiUrl, activeBoard, 25)
       .then(async (res) => {
         if (!active) return;
         setRows(res.rows);
+        setRowsBoard(activeBoard);
         setYouRow(res.you);
         const hydrated = await hydrateLeaderboardAvatars(
           state.settings.botApiUrl,
           res.rows,
           15
         ).catch(() => res.rows);
-        if (active) setRows(hydrated);
+        if (active) {
+          setRows(hydrated);
+          setRowsBoard(activeBoard);
+        }
       })
-      .catch(() => {
+      .catch((err) => {
         if (!active) return;
+        setBoardError(err instanceof Error ? err.message : 'Unable to load leaderboard.');
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -74,23 +100,29 @@ export function LeaderboardView({
     return () => {
       active = false;
     };
-  }, [activeBoard, state.settings.botApiUrl, state.signedIn]);
+  }, [activeBoard, retryNonce, state.settings.botApiUrl, state.signedIn]);
 
   const handleSearchPlayers = async (e: React.FormEvent) => {
     e.preventDefault();
     const q = searchInput.trim();
     if (!q) {
       setSearchSubmitted(false);
+      setSearchError(null);
       setSearchMatches([]);
       setLookupFallback(null);
       return;
     }
     try {
       setSearching(true);
+      setSearchError(null);
       setSearchSubmitted(true);
       const res = await searchBotPlayers(state.settings.botApiUrl, q);
       setSearchMatches(res.matches);
       setLookupFallback(res.lookupMatch);
+    } catch (err) {
+      setSearchMatches([]);
+      setLookupFallback(null);
+      setSearchError(err instanceof Error ? err.message : 'Unable to search players right now.');
     } finally {
       setSearching(false);
     }
@@ -99,6 +131,7 @@ export function LeaderboardView({
   const clearSearch = () => {
     setSearchInput('');
     setSearchSubmitted(false);
+    setSearchError(null);
     setSearchMatches([]);
     setLookupFallback(null);
   };
@@ -109,42 +142,69 @@ export function LeaderboardView({
   const topScore = rows[0]?.score || 1;
 
   return (
-    <div className="space-y-6 pb-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={onBack}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white/[0.06] hover:bg-white/[0.12] text-xs font-bold text-[var(--ink)] cursor-pointer transition-colors shrink-0"
+    <div className="space-y-6 pb-8">
+      {/* Engraved Full-Bleed Leaderboard Hero */}
+      <section
+        aria-label="Leaderboard"
+        className="relative w-full overflow-hidden pt-5 sm:pt-7 pb-6 sm:pb-8"
+      >
+        <div
+          className="absolute inset-0 pointer-events-none"
+          style={{
+            background:
+              'radial-gradient(ellipse 68% 95% at 78% 36%, color-mix(in srgb, var(--gold2) 20%, transparent), transparent 72%), linear-gradient(180deg, rgba(10,9,8,0.22) 0%, transparent 45%, var(--bg) 100%)',
+          }}
+          aria-hidden="true"
+        />
+        <GoldSwirlCrest
+          variant="gold"
+          className="absolute right-0 top-1/2 -translate-y-1/2 w-[340px] sm:w-[440px] h-auto opacity-55"
+        />
+
+        <div className="relative z-10 max-w-6xl mx-auto px-4 sm:px-6 flex flex-wrap items-end justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={onBack}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-black/55 hover:bg-black/75 backdrop-blur-md border border-white/15 text-xs font-bold text-white cursor-pointer transition-colors shrink-0"
+            >
+              <GoldIcon name="back" className="w-4 h-4 text-[var(--gold1)]" />
+              Back
+            </button>
+            <div>
+              <span className="text-[11px] font-bold uppercase tracking-[0.16em] text-[var(--gold-ink)]">
+                Global Standings
+              </span>
+              <h1 className="text-2xl sm:text-4xl font-extrabold tracking-tight">Leaderboard</h1>
+              <p className="text-xs text-[var(--muted)] mt-0.5">
+                Tap any player to inspect their banner &amp; mini-profile
+              </p>
+            </div>
+          </div>
+
+          <div
+            className="flex flex-wrap p-1 rounded-2xl sm:rounded-full bg-[var(--surface)]/90 backdrop-blur-md border border-[var(--border-soft)] gap-1"
+            role="tablist"
           >
-            <GoldIcon name="back" className="w-4 h-4 text-[var(--gold-ink)]" />
-            Back
-          </button>
-          <div>
-            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">Leaderboard</h1>
-            <p className="text-xs text-[var(--muted)] mt-0.5">
-              Tap any player to inspect their banner &amp; mini-profile
-            </p>
+            {boardTabs.map((b) => (
+              <button
+                key={b.id}
+                type="button"
+                role="tab"
+                aria-selected={activeBoard === b.id}
+                onClick={() => setActiveBoard(b.id)}
+                className={`px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer whitespace-nowrap ${
+                  activeBoard === b.id ? 'gold-fill' : 'text-[var(--muted)] hover:text-[var(--ink)]'
+                }`}
+              >
+                {b.label}
+              </button>
+            ))}
           </div>
         </div>
+      </section>
 
-        <div className="flex flex-wrap p-1 rounded-full bg-white/[0.05] gap-1" role="tablist">
-          {boardTabs.map((b) => (
-            <button
-              key={b.id}
-              type="button"
-              role="tab"
-              aria-selected={activeBoard === b.id}
-              onClick={() => setActiveBoard(b.id)}
-              className={`px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer whitespace-nowrap ${
-                activeBoard === b.id ? 'gold-fill' : 'text-[var(--muted)] hover:text-[var(--ink)]'
-              }`}
-            >
-              {b.label}
-            </button>
-          ))}
-        </div>
-      </div>
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 space-y-6">
 
       {/* Player Search Bar */}
       <form onSubmit={handleSearchPlayers} className="flex items-center gap-2.5">
@@ -160,9 +220,18 @@ export function LeaderboardView({
             id="player-search-input"
             type="search"
             value={searchInput}
-            onChange={(e) => setSearchInput(e.target.value)}
+            onChange={(e) => {
+              const val = e.target.value;
+              setSearchInput(val);
+              if (!val.trim()) {
+                setSearchSubmitted(false);
+                setSearchError(null);
+                setSearchMatches([]);
+                setLookupFallback(null);
+              }
+            }}
             placeholder="Search player name or @username..."
-            className="w-full pl-11 pr-4 py-2.5 rounded-full bg-[#0a0908] text-sm text-[var(--ink)] placeholder:text-[var(--muted)] border border-white/[0.08]"
+            className="w-full pl-11 pr-4 py-2.5 rounded-full bg-[var(--card)] text-sm text-[var(--ink)] placeholder:text-[var(--muted)] border border-[var(--border-soft)]"
           />
         </div>
         <button
@@ -176,7 +245,7 @@ export function LeaderboardView({
           <button
             type="button"
             onClick={clearSearch}
-            className="px-4 py-2.5 rounded-full bg-white/[0.06] hover:bg-white/[0.12] text-xs font-bold text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer whitespace-nowrap shrink-0"
+            className="px-4 py-2.5 rounded-full bg-[var(--surface)] hover:bg-[var(--card-hover)] border border-[var(--border-soft)] text-xs font-bold text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer whitespace-nowrap shrink-0"
           >
             Clear
           </button>
@@ -193,48 +262,82 @@ export function LeaderboardView({
             <span>
               {searching
                 ? 'Scanning leaderboards...'
-                : `${searchMatches.length + (searchMatches.length === 0 && lookupFallback ? 1 : 0)} found`}
+                : searchError
+                  ? 'Search error'
+                  : `${searchMatches.length + (searchMatches.length === 0 && lookupFallback ? 1 : 0)} found`}
             </span>
           </div>
 
-          {!searching && searchMatches.length === 0 && !lookupFallback ? (
-            <p className="py-6 px-4 text-center text-xs text-[var(--muted)] rounded-2xl bg-[#0a0908]">
+          {!searching && searchError ? (
+            <p className="py-6 px-4 text-center text-xs text-[var(--bad)] rounded-2xl bg-[var(--card)] border border-[var(--border-soft)]">
+              {searchError}
+            </p>
+          ) : !searching && searchMatches.length === 0 && !lookupFallback ? (
+            <p className="py-6 px-4 text-center text-xs text-[var(--muted)] rounded-2xl bg-[var(--card)] border border-[var(--border-soft)]">
               No hunter matched &ldquo;{searchInput.trim()}&rdquo;. Check spelling or try their exact display name.
             </p>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              {searchMatches.map((m) => (
-                <button
-                  key={`match_${m.uid}`}
-                  type="button"
-                  onClick={() => onOpenPlayer(m.uid)}
-                  className="rounded-2xl bg-[#0a0908] hover:bg-[#14120f] px-4 py-3 flex items-center gap-3 text-left cursor-pointer transition-colors"
-                >
-                  <span
-                    className="w-10 h-10 rounded-full overflow-hidden flex items-center justify-center font-extrabold text-sm text-[#0b0a09] shrink-0"
-                    style={{
-                      background: `radial-gradient(circle at 30% 25%, rgba(255,255,255,0.65), ${m.accent} 45%, #0b0a09 135%)`,
-                      border: '1.5px solid rgba(221, 174, 60, 0.5)',
-                    }}
+              {searchMatches.map((m, idx) => {
+                const cosmetics = getEffectivePlayerCosmetics(m.uid, Boolean(m.premium), playerStyles);
+                const roleTag =
+                  m.premium || m.isMod || m.isAdmin || m.isStaff
+                    ? resolvePlayerRoleBadge({
+                        role: m.role,
+                        isMod: m.isMod,
+                        isStaff: m.isStaff,
+                        isAdmin: m.isAdmin,
+                        premiumActive: Boolean(m.premium),
+                        level: m.level,
+                      })
+                    : null;
+                return (
+                  <button
+                    key={`match_${m.uid}_${idx}`}
+                    type="button"
+                    onClick={() => onOpenPlayer(m.uid)}
+                    className="rounded-2xl bg-[var(--card)] hover:bg-[var(--card-hover)] border border-[var(--border-soft)] px-4 py-3 flex items-center gap-3 text-left cursor-pointer transition-colors"
                   >
-                    <PlayerAvatarImg src={m.avatarUrl} name={m.name} />
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="font-bold text-sm truncate">{m.name}</div>
-                    <div className="text-xs text-[var(--muted)] truncate">
-                      Lv {m.level}
-                      {m.rankTitle ? ` · ${m.rankTitle}` : ''}
+                    <span
+                      className="w-10 h-10 rounded-full overflow-hidden flex items-center justify-center font-extrabold text-sm text-[#0b0a09] shrink-0"
+                      style={{
+                        background: `radial-gradient(circle at 30% 25%, rgba(255,255,255,0.65), ${m.accent} 45%, #0b0a09 135%)`,
+                        border: '1.5px solid rgba(221, 174, 60, 0.5)',
+                      }}
+                    >
+                      <PlayerAvatarImg src={m.avatarUrl} name={m.name} />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="font-bold text-sm truncate min-w-0">
+                          <StyledPlayerName
+                            name={m.name}
+                            styleId={cosmetics?.nameStyleId}
+                            enabled={Boolean(cosmetics)}
+                            compact
+                          />
+                        </span>
+                        {roleTag && (
+                          <span className="shrink-0">
+                            <GoldTagChip tag={roleTag} size="sm" />
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-xs text-[var(--muted)] truncate">
+                        Lv {m.level}
+                        {m.rankTitle ? ` · ${m.rankTitle}` : ''}
+                      </div>
                     </div>
-                  </div>
-                  <GoldIcon name="chev" className="w-4 h-4 text-[var(--gold-ink)] shrink-0" />
-                </button>
-              ))}
+                    <GoldIcon name="chev" className="w-4 h-4 text-[var(--gold-ink)] shrink-0" />
+                  </button>
+                );
+              })}
 
               {searchMatches.length === 0 && lookupFallback && (
                 <button
                   type="button"
                   onClick={() => onOpenPlayer('', lookupFallback)}
-                  className="rounded-2xl bg-[#0a0908] hover:bg-[#14120f] px-4 py-3 flex items-center gap-3 text-left cursor-pointer transition-colors"
+                  className="rounded-2xl bg-[var(--card)] hover:bg-[var(--card-hover)] border border-[var(--border-soft)] px-4 py-3 flex items-center gap-3 text-left cursor-pointer transition-colors"
                 >
                   <span
                     className="w-10 h-10 rounded-full overflow-hidden flex items-center justify-center font-extrabold text-sm text-[#0b0a09] shrink-0"
@@ -263,11 +366,22 @@ export function LeaderboardView({
       {loading && rows.length === 0 ? (
         <div className="space-y-3">
           {Array.from({ length: 5 }).map((_, i) => (
-            <div key={i} className="h-16 rounded-2xl bg-[#0a0908] animate-pulse" />
+            <div key={i} className="h-16 rounded-2xl bg-[var(--card)] border border-[var(--border-soft)] animate-pulse" />
           ))}
         </div>
+      ) : boardError && rows.length === 0 ? (
+        <div className="py-10 px-6 text-center rounded-3xl bg-[var(--card)] border border-[var(--border-soft)] space-y-3">
+          <p className="text-sm font-semibold text-[var(--ink)]">{boardError}</p>
+          <button
+            type="button"
+            onClick={() => setRetryNonce((n) => n + 1)}
+            className="btn-outline-gold px-5 py-2 text-xs cursor-pointer"
+          >
+            Retry
+          </button>
+        </div>
       ) : rows.length === 0 ? (
-        <p className="py-12 text-center text-sm text-[var(--muted)] rounded-3xl bg-[#0a0908]">
+        <p className="py-12 text-center text-sm text-[var(--muted)] rounded-3xl bg-[var(--card)] border border-[var(--border-soft)]">
           No leaderboard entries available for this board right now.
         </p>
       ) : (
@@ -278,18 +392,42 @@ export function LeaderboardView({
               const rank = entry.position || idx + 1;
               const ringColor = rank === 1 ? '#DDAE3C' : rank === 2 ? '#8A93A3' : '#B86A35';
               const clickable = !entry.uid.startsWith('row_');
+              const roleInput = {
+                role: entry.role,
+                isMod: entry.isMod,
+                isStaff: entry.isStaff,
+                isAdmin: entry.isAdmin,
+                isTopTen: rank <= 10,
+                premiumActive: Boolean(entry.premium),
+                level: entry.level,
+                handle: entry.handle,
+                name: entry.name,
+              };
+              const access = resolvePlayerAccessTier(roleInput);
+              const cosmetics = getEffectivePlayerCosmetics(
+                entry.uid,
+                Boolean(entry.premium),
+                playerStyles,
+                access.isOwner
+              );
+              const roleTag =
+                access.isOwner || access.isMod || access.isPremium
+                  ? resolvePlayerRoleBadge(roleInput)
+                  : rank <= 10
+                    ? getGoldTagById('veteran') ?? null
+                    : null;
               return (
                 <button
-                  key={entry.uid}
+                  key={`${activeBoard}_${entry.uid}_${idx}`}
                   type="button"
                   disabled={!clickable}
                   onClick={() => clickable && onOpenPlayer(entry.uid)}
-                  className="rounded-2xl bg-[#0a0908] hover:bg-[#13110e] px-4 py-3.5 flex items-center gap-3.5 text-left cursor-pointer transition-colors"
+                  className="rounded-2xl bg-[var(--card)] hover:bg-[var(--card-hover)] border border-[var(--border-soft)] px-4 py-3.5 flex items-center gap-3.5 text-left cursor-pointer transition-colors"
                   style={{
                     background:
                       rank === 1
-                        ? 'radial-gradient(circle at 0% 50%, rgba(221, 174, 60, 0.14), #0a0908 75%)'
-                        : '#0a0908',
+                        ? 'radial-gradient(circle at 0% 50%, rgba(221, 174, 60, 0.16), var(--card) 75%)'
+                        : undefined,
                   }}
                 >
                   <span
@@ -316,101 +454,164 @@ export function LeaderboardView({
                     <PlayerAvatarImg src={entry.avatarUrl} name={entry.name} />
                   </span>
 
-                  <span className="min-w-0 flex-1">
-                    <span className="block font-bold text-sm truncate">{entry.name}</span>
-                    <span className="block text-xs text-[var(--muted)] truncate">
-                      Lv {entry.level}
-                      {entry.rankTitle ? ` · ${entry.rankTitle}` : ''}
+                    <span className="min-w-0 flex-1">
+                      <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 min-w-0">
+                        <span className="block font-bold text-sm truncate max-w-full">
+                          <StyledPlayerName
+                            name={entry.name}
+                            styleId={cosmetics?.nameStyleId}
+                            enabled={Boolean(cosmetics)}
+                            compact
+                          />
+                        </span>
+                        {roleTag && (
+                          <span className="shrink-0">
+                            <GoldTagChip tag={roleTag} size="sm" />
+                          </span>
+                        )}
+                      </span>
+                      <span className="block text-xs text-[var(--muted)] truncate">
+                        Lv {entry.level}
+                        {entry.rankTitle ? ` · ${entry.rankTitle}` : ''}
+                      </span>
                     </span>
-                  </span>
 
-                  <span className="text-right shrink-0 tabular-nums">
-                    <span className="block font-extrabold text-sm text-[var(--gold-ink)]">
-                      {entry.score.toLocaleString('en-US')}
+                    <span className="text-right shrink-0 tabular-nums">
+                      <span className="block font-extrabold text-sm text-[var(--gold-ink)]">
+                        {entry.score.toLocaleString('en-US')}
+                      </span>
+                      <span className="block text-[11px] text-[var(--muted)]">
+                        {currentBoardMeta.unit}
+                      </span>
                     </span>
-                    <span className="block text-[11px] text-[var(--muted)]">
-                      {currentBoardMeta.unit}
-                    </span>
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+                  </button>
+                );
+              })}
+            </div>
 
-          {/* Remaining Ranked Rows */}
-          <div className="space-y-2">
-            {remainingRows.map((u, idx) => {
-              const rank = u.position || idx + 4;
-              const pct = Math.max(8, Math.round((u.score / Math.max(1, topScore)) * 100));
-              const clickable = !u.uid.startsWith('row_');
-              return (
-                <button
-                  key={u.uid}
-                  type="button"
-                  disabled={!clickable}
-                  onClick={() => clickable && onOpenPlayer(u.uid)}
-                  className="w-full rounded-2xl bg-[#0a0908] hover:bg-[#13110e] flex items-center gap-4 py-3 px-4 text-left cursor-pointer transition-colors"
-                >
-                  <span className="w-8 text-center font-extrabold text-sm tabular-nums text-[var(--gold-ink)]">
-                    #{rank}
-                  </span>
-                  <span
-                    className="w-9 h-9 rounded-full overflow-hidden flex items-center justify-center font-extrabold text-xs text-[#0b0a09] shrink-0"
-                    style={{
-                      background: `radial-gradient(circle at 30% 25%, rgba(255,255,255,0.6), ${u.accent} 45%, #0b0a09 135%)`,
-                    }}
+            {/* Remaining Ranked Rows */}
+            <div className="space-y-2">
+              {remainingRows.map((u, idx) => {
+                const rank = u.position || idx + 4;
+                const pct = Math.max(8, Math.round((u.score / Math.max(1, topScore)) * 100));
+                const clickable = !u.uid.startsWith('row_');
+                const roleInput = {
+                  role: u.role,
+                  isMod: u.isMod,
+                  isStaff: u.isStaff,
+                  isAdmin: u.isAdmin,
+                  isTopTen: rank <= 10,
+                  premiumActive: Boolean(u.premium),
+                  level: u.level,
+                  handle: u.handle,
+                  name: u.name,
+                };
+                const access = resolvePlayerAccessTier(roleInput);
+                const cosmetics = getEffectivePlayerCosmetics(
+                  u.uid,
+                  Boolean(u.premium),
+                  playerStyles,
+                  access.isOwner
+                );
+                const roleTag =
+                  access.isOwner || access.isMod || access.isPremium
+                    ? resolvePlayerRoleBadge(roleInput)
+                    : rank <= 10
+                      ? getGoldTagById('veteran') ?? null
+                      : null;
+                return (
+                  <button
+                    key={`${activeBoard}_${u.uid}_${idx}`}
+                    type="button"
+                    disabled={!clickable}
+                    onClick={() => clickable && onOpenPlayer(u.uid)}
+                    className="w-full rounded-2xl bg-[var(--card)] hover:bg-[var(--card-hover)] border border-[var(--border-soft)] flex items-center gap-2.5 sm:gap-4 py-3 px-3 sm:px-4 text-left cursor-pointer transition-colors"
                   >
-                    <PlayerAvatarImg src={u.avatarUrl} name={u.name} />
-                  </span>
-                  <span className="flex-1 min-w-0">
-                    <span className="block font-bold text-sm truncate">{u.name}</span>
-                    <span className="block text-xs text-[var(--muted)] tabular-nums truncate">
-                      Lv {u.level}
-                      {u.rankTitle ? ` · ${u.rankTitle}` : ''}
+                    <span className="w-7 sm:w-8 text-center font-extrabold text-xs sm:text-sm tabular-nums text-[var(--gold-ink)] shrink-0">
+                      #{rank}
                     </span>
-                  </span>
-                  <span className="w-28 sm:w-44 text-right shrink-0">
-                    <span className="block font-bold text-sm tabular-nums text-[var(--gold-ink)]">
-                      {u.score.toLocaleString('en-US')}
+                    <span
+                      className="w-9 h-9 rounded-full overflow-hidden flex items-center justify-center font-extrabold text-xs text-[#0b0a09] shrink-0"
+                      style={{
+                        background: `radial-gradient(circle at 30% 25%, rgba(255,255,255,0.6), ${u.accent} 45%, #0b0a09 135%)`,
+                      }}
+                    >
+                      <PlayerAvatarImg src={u.avatarUrl} name={u.name} />
                     </span>
-                    <span className="block h-1.5 rounded-full bg-white/[0.08] mt-1.5 overflow-hidden">
-                      <span
-                        className="block h-full rounded-full"
-                        style={{ width: `${pct}%`, background: 'var(--gold-grad)' }}
-                      />
+                    <span className="flex-1 min-w-0">
+                      <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 min-w-0">
+                        <span className="block font-bold text-sm truncate max-w-full">
+                          <StyledPlayerName
+                            name={u.name}
+                            styleId={cosmetics?.nameStyleId}
+                            enabled={Boolean(cosmetics)}
+                            compact
+                          />
+                        </span>
+                        {roleTag && (
+                          <span className="shrink-0">
+                            <GoldTagChip tag={roleTag} size="sm" />
+                          </span>
+                        )}
+                      </span>
+                      <span className="block text-xs text-[var(--muted)] tabular-nums truncate">
+                        Lv {u.level}
+                        {u.rankTitle ? ` · ${u.rankTitle}` : ''}
+                      </span>
                     </span>
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+                    <span className="w-[88px] sm:w-44 text-right shrink-0">
+                      <span className="block font-bold text-xs sm:text-sm tabular-nums text-[var(--gold-ink)]">
+                        {u.score.toLocaleString('en-US')}
+                      </span>
+                      <span className="block h-1.5 rounded-full bg-[var(--surface)] mt-1.5 overflow-hidden">
+                        <span
+                          className="block h-full rounded-full"
+                          style={{ width: `${pct}%`, background: 'var(--gold-grad)' }}
+                        />
+                      </span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
         </>
       )}
 
       {/* Signed-in user standing from server `you` */}
-      {state.signedIn && youRow && (
-        <button
-          type="button"
-          onClick={() => !youRow.uid.startsWith('row_') && onOpenPlayer(youRow.uid)}
-          className="w-full py-3.5 px-4 rounded-2xl bg-[#12100c] hover:bg-[#1a1711] ring-1 ring-[var(--gold2)]/45 flex items-center justify-between gap-4 text-left cursor-pointer transition-colors"
-        >
-          <span className="flex items-center gap-3.5">
-            <span className="font-extrabold text-base text-[var(--gold-ink)] tabular-nums">
-              #{youRow.position}
-            </span>
-            <span>
-              <span className="block font-bold text-sm sm:text-base">{youRow.name} (You)</span>
-              <span className="block text-xs text-[var(--muted)] tabular-nums">
-                Lv {youRow.level}
-                {youRow.rankTitle ? ` · ${youRow.rankTitle}` : ''}
+      {state.signedIn && youRow && (() => {
+        const myCosmetics = getEffectivePlayerCosmetics(youRow.uid, state.premiumActive, playerStyles);
+        return (
+          <button
+            type="button"
+            onClick={() => !youRow.uid.startsWith('row_') && onOpenPlayer(youRow.uid)}
+            className="w-full py-3.5 px-4 rounded-2xl bg-[var(--card)] hover:bg-[var(--card-hover)] ring-1 ring-[var(--gold2)]/55 flex items-center justify-between gap-4 text-left cursor-pointer transition-colors"
+          >
+            <span className="flex items-center gap-3.5 min-w-0">
+              <span className="font-extrabold text-base text-[var(--gold-ink)] tabular-nums">
+                #{youRow.position}
+              </span>
+              <span className="min-w-0">
+                <span className="block font-bold text-sm sm:text-base truncate">
+                  <StyledPlayerName
+                    name={`${youRow.name} (You)`}
+                    styleId={myCosmetics?.nameStyleId}
+                    enabled={Boolean(myCosmetics)}
+                    compact
+                  />
+                </span>
+                <span className="block text-xs text-[var(--muted)] tabular-nums">
+                  Lv {youRow.level}
+                  {youRow.rankTitle ? ` · ${youRow.rankTitle}` : ''}
+                </span>
               </span>
             </span>
-          </span>
-          <span className="font-extrabold text-base text-[var(--gold-ink)] tabular-nums">
-            {youRow.score.toLocaleString('en-US')} {currentBoardMeta.unit}
-          </span>
-        </button>
-      )}
+            <span className="font-extrabold text-base text-[var(--gold-ink)] tabular-nums shrink-0">
+              {youRow.score.toLocaleString('en-US')} {currentBoardMeta.unit}
+            </span>
+          </button>
+        );
+      })()}
+      </div>
     </div>
   );
 }

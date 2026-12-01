@@ -1,12 +1,20 @@
 import React, { useEffect, useState } from 'react';
 import type { PublicPlayerProfile } from '../data/botData';
+import {
+  getEffectivePlayerCosmetics,
+  isPlayerInTopTen,
+  resolvePlayerAccessTier,
+  type PlayerCosmetics,
+} from '../data/goldStylePack';
 import { fetchBotPublicPlayer, type LookupAccountResult } from '../services/botApi';
+import { GoldProfileCard } from './GoldElements';
 import { CharacterPortraitImg, GoldIcon, PlayerAvatarImg } from './Icons';
 
 interface PlayerProfileViewProps {
   botApiUrl: string;
   playerUid: string | null;
   lookupFallback?: LookupAccountResult | null;
+  playerStyles?: Record<string, PlayerCosmetics>;
   onBack: () => void;
   onOpenCharacter?: (characterId: string) => void;
 }
@@ -24,16 +32,15 @@ export function PlayerProfileView({
   botApiUrl,
   playerUid,
   lookupFallback,
+  playerStyles,
   onBack,
   onOpenCharacter,
 }: PlayerProfileViewProps) {
   const [profile, setProfile] = useState<PublicPlayerProfile | null>(null);
   const [loading, setLoading] = useState(Boolean(playerUid));
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [bannerErr, setBannerErr] = useState(false);
 
   useEffect(() => {
-    setBannerErr(false);
     if (!playerUid) {
       setProfile(null);
       setLoading(false);
@@ -76,35 +83,71 @@ export function PlayerProfileView({
       Boolean(entry[1] && typeof entry[1].position === 'number')
   );
 
-  return (
-    <div className="space-y-6 pb-8">
-      <div className="flex items-center justify-between gap-3">
-        <button
-          type="button"
-          onClick={onBack}
-          className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white/[0.06] hover:bg-white/[0.12] text-xs font-bold text-[var(--ink)] cursor-pointer transition-colors"
-        >
-          <GoldIcon name="back" className="w-4 h-4 text-[var(--gold-ink)]" />
-          Back
-        </button>
-      </div>
+  const profileTopTen = profile ? isPlayerInTopTen(profile.rankings) : false;
+  const profileAccess = profile
+    ? resolvePlayerAccessTier({
+        role: profile.role,
+        isMod: profile.isMod,
+        isStaff: profile.isStaff,
+        isAdmin: profile.isAdmin,
+        isTopTen: profileTopTen,
+        premiumActive: profile.premiumActive,
+        level: profile.level,
+        title: profile.title,
+        handle: profile.handle,
+        name: profile.name,
+        rankings: profile.rankings,
+        badges: profile.badges,
+      })
+    : null;
+  const cosmetics = profile
+    ? getEffectivePlayerCosmetics(
+        profile.uid,
+        profile.premiumActive,
+        playerStyles,
+        profileAccess?.isOwner
+      )
+    : null;
 
+  const backBtn = (overBanner: boolean) => (
+    <button
+      type="button"
+      onClick={onBack}
+      className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer transition-colors ${
+        overBanner
+          ? 'bg-black/55 hover:bg-black/75 backdrop-blur-md border border-white/15 text-white'
+          : 'bg-[var(--surface)] hover:bg-[var(--card-hover)] border border-[var(--border-soft)] text-[var(--ink)]'
+      }`}
+    >
+      <GoldIcon name="back" className="w-4 h-4 text-[var(--gold-ink)]" />
+      Back
+    </button>
+  );
+
+  return (
+    <div className="pb-8">
       {loading ? (
-        <div className="space-y-4">
-          <div className="h-48 rounded-3xl bg-[#0a0908] animate-pulse" />
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-5 space-y-4">
+          <div>{backBtn(false)}</div>
+          <div className="h-64 rounded-3xl bg-[var(--card)] border border-[var(--border-soft)] animate-pulse" />
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             {Array.from({ length: 4 }).map((_, i) => (
-              <div key={i} className="h-20 rounded-2xl bg-[#0a0908] animate-pulse" />
+              <div key={i} className="h-20 rounded-2xl bg-[var(--card)] border border-[var(--border-soft)] animate-pulse" />
             ))}
           </div>
         </div>
       ) : errorMsg ? (
-        <div className="rounded-3xl bg-[#0a0908] p-8 text-center space-y-3">
-          <div className="text-base font-extrabold text-[var(--ink)]">Player unavailable</div>
-          <p className="text-xs text-[var(--muted)]">{errorMsg}</p>
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-5 space-y-4">
+          <div>{backBtn(false)}</div>
+          <div className="rounded-3xl bg-[var(--card)] border border-[var(--border-soft)] p-8 text-center space-y-3">
+            <div className="text-base font-extrabold text-[var(--ink)]">Player unavailable</div>
+            <p className="text-xs text-[var(--muted)]">{errorMsg}</p>
+          </div>
         </div>
       ) : !profile && lookupFallback ? (
-        <div className="rounded-3xl bg-[#0a0908] overflow-hidden">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-5 space-y-4">
+          <div>{backBtn(false)}</div>
+          <div className="rounded-3xl bg-[var(--card)] border border-[var(--border-soft)] overflow-hidden">
           <div
             className="h-32 sm:h-40"
             style={{
@@ -141,127 +184,58 @@ export function PlayerProfileView({
               Player found by name lookup. Detailed public stats show once they appear on an active leaderboard.
             </p>
           </div>
+          </div>
         </div>
       ) : profile ? (
-        <div className="space-y-8">
-          {/* Banner + Avatar Header */}
-          <section aria-label="Public player banner">
-            <div
-              className="-mx-4 sm:-mx-6 -mt-2 h-40 sm:h-52 relative overflow-hidden"
-              style={{
-                background:
-                  'radial-gradient(circle at 82% 24%, rgba(229, 185, 74, 0.22), transparent 55%), linear-gradient(180deg, rgba(74, 53, 16, 0.72) 0%, var(--bg) 100%)',
-              }}
-            >
-              {profile.bannerUrl && !bannerErr && (
-                <img
-                  src={profile.bannerUrl}
-                  alt=""
-                  referrerPolicy="no-referrer"
-                  onError={() => setBannerErr(true)}
-                  className="w-full h-full object-cover opacity-85"
-                />
-              )}
-              <div
-                className="absolute inset-0 pointer-events-none"
-                style={{
-                  background:
-                    'linear-gradient(180deg, rgba(0,0,0,0.18) 0%, rgba(0,0,0,0.38) 45%, var(--bg) 100%)',
-                }}
-              />
-              <div className="absolute top-4 inset-x-0 max-w-6xl mx-auto px-4 sm:px-6 flex items-center justify-between gap-2 z-10">
-                <span className="px-3 py-1 rounded-full bg-black/65 backdrop-blur-sm text-xs font-bold uppercase tracking-[0.14em] text-[var(--gold-ink)]">
-                  {profile.rankTitle || `Lv ${profile.level}`}
-                </span>
-                <div className="flex items-center gap-2">
-                  {profile.isSelf && (
-                    <span className="px-3 py-1 rounded-full bg-black/65 text-xs font-bold text-white">
-                      You
-                    </span>
-                  )}
-                  {profile.premiumActive && (
-                    <span className="px-3 py-1 rounded-full gold-fill text-xs font-extrabold">
-                      Premium
-                    </span>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            <div className="-mt-12 relative z-10 flex items-end gap-4 pb-2">
-              <div
-                className="w-24 h-24 rounded-full p-1 shrink-0 shadow-[0_0_28px_rgba(0,0,0,0.75)]"
-                style={{ background: 'linear-gradient(180deg, #F7DE86, #B3821C)' }}
-              >
-                <div
-                  className="w-full h-full rounded-full flex items-center justify-center font-extrabold text-3xl text-[#0b0a09] overflow-hidden"
-                  style={{
-                    background:
-                      'radial-gradient(circle at 30% 25%, rgba(255,255,255,0.75), #E5B94A 55%, #17110a 150%)',
-                  }}
-                >
-                  <PlayerAvatarImg src={profile.avatarUrl} name={profile.name} />
-                </div>
-              </div>
-
-              <div className="pb-1 min-w-0">
-                <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight leading-tight text-[var(--ink)] truncate">
-                  {profile.name}
-                </h1>
-                {profile.title && (
-                  <div className="text-xs font-bold text-[var(--gold-ink)] truncate mt-0.5">
-                    {profile.title}
-                  </div>
+        <div className="space-y-5">
+          <GoldProfileCard
+            engraved
+            name={profile.name}
+            handle={profile.handle}
+            level={profile.level}
+            subtitle={[
+              `Lv ${profile.level}`,
+              profile.classId ? titleCase(profile.classId) : '',
+              profile.raceId ? titleCase(profile.raceId) : '',
+              profile.rankEpithet ?? '',
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+            bio={profile.bio}
+            title={profile.title}
+            avatarUrl={profile.avatarUrl}
+            bannerUrl={profile.bannerUrl}
+            premiumActive={profile.premiumActive}
+            role={profile.role}
+            isMod={profile.isMod}
+            isStaff={profile.isStaff}
+            isAdmin={profile.isAdmin}
+            isTopTen={profileTopTen}
+            rankings={profile.rankings}
+            cosmetics={cosmetics}
+            hasSavedCosmetics={Boolean(playerStyles?.[profile.uid])}
+            badges={profile.badges}
+            headerSlot={
+              <div className="flex items-center justify-between gap-2">
+                {backBtn(true)}
+                {profile.isSelf && (
+                  <span className="px-2.5 py-1 rounded-full bg-black/60 backdrop-blur-sm border border-white/10 text-[11px] font-bold text-white">
+                    You
+                  </span>
                 )}
-                <div className="text-xs sm:text-sm text-[var(--muted)] mt-0.5 tabular-nums truncate">
-                  Lv {profile.level}
-                  {profile.classId ? ` · ${titleCase(profile.classId)}` : ''}
-                  {profile.raceId ? ` · ${titleCase(profile.raceId)}` : ''}
-                  {profile.rankEpithet ? ` · ${profile.rankEpithet}` : ''}
-                </div>
               </div>
-            </div>
-          </section>
+            }
+            stats={[
+              { label: profile.fameTitle || 'Fame', value: profile.fameDisplay || profile.fame.toLocaleString('en-US') },
+              { label: 'PvP Record', value: `${profile.wins}W / ${profile.losses}L` },
+              { label: 'Deepest Floor', value: `Floor ${profile.deepestFloor}` },
+            ]}
+          />
 
-          {profile.bio && (
-            <p className="text-sm sm:text-base text-[var(--ink)]/90 max-w-2xl leading-relaxed">
-              &ldquo;{profile.bio}&rdquo;
-            </p>
-          )}
-
-          {/* Combat & Standing Summary */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center tabular-nums">
-            <div className="rounded-2xl bg-[#0a0908] py-3.5 px-3">
-              <div className="text-xl font-extrabold text-[var(--gold-ink)]">
-                {profile.fameDisplay || profile.fame.toLocaleString('en-US')}
-              </div>
-              <div className="text-xs text-[var(--muted)] mt-0.5">
-                {profile.fameTitle || 'Fame'}
-              </div>
-            </div>
-            <div className="rounded-2xl bg-[#0a0908] py-3.5 px-3">
-              <div className="text-xl font-extrabold text-[var(--gold-ink)]">
-                {profile.wins}W / {profile.losses}L
-              </div>
-              <div className="text-xs text-[var(--muted)] mt-0.5">PvP Record</div>
-            </div>
-            <div className="rounded-2xl bg-[#0a0908] py-3.5 px-3">
-              <div className="text-xl font-extrabold text-[var(--gold-ink)]">
-                Floor {profile.deepestFloor}
-              </div>
-              <div className="text-xs text-[var(--muted)] mt-0.5">Deepest Floor</div>
-            </div>
-            <div className="rounded-2xl bg-[#0a0908] py-3.5 px-3">
-              <div className="text-xl font-extrabold text-[var(--gold-ink)]">
-                {profile.conquered}
-              </div>
-              <div className="text-xs text-[var(--muted)] mt-0.5">Dungeons Cleared</div>
-            </div>
-          </div>
-
-          {/* XP + Base Stats */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <div className="rounded-2xl bg-[#0a0908] p-4 space-y-3 tabular-nums">
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 space-y-5">
+            {/* XP + Base Stats */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <div className="rounded-2xl bg-[var(--card)]/70 border border-[var(--border-soft)] p-4 space-y-3 tabular-nums">
               <div className="flex items-center justify-between text-xs">
                 <span className="font-bold text-[var(--gold-ink)]">
                   {profile.xpMaxed ? `Level ${profile.level} (Max)` : `Level ${profile.level} XP`}
@@ -273,7 +247,7 @@ export function PlayerProfileView({
                   </span>
                 )}
               </div>
-              <div className="h-2 rounded-full bg-white/[0.08] overflow-hidden">
+              <div className="h-2 rounded-full bg-[var(--surface)] overflow-hidden">
                 <div
                   className="h-full rounded-full"
                   style={{ width: `${xpPct}%`, background: 'var(--gold-grad)' }}
@@ -286,10 +260,11 @@ export function PlayerProfileView({
                 <span>
                   MP {profile.mp.toLocaleString('en-US')}/{profile.maxMp.toLocaleString('en-US')}
                 </span>
+                <span>Cleared {profile.conquered}</span>
               </div>
             </div>
 
-            <div className="rounded-2xl bg-[#0a0908] p-4 grid grid-cols-5 gap-2 text-center tabular-nums">
+            <div className="rounded-2xl bg-[var(--card)] border border-[var(--border-soft)] p-4 grid grid-cols-5 gap-2 text-center tabular-nums">
               {(
                 [
                   ['STR', profile.stats.str],
@@ -299,7 +274,7 @@ export function PlayerProfileView({
                   ['LCK', profile.stats.lck],
                 ] as const
               ).map(([k, v]) => (
-                <div key={k} className="rounded-xl bg-black/50 py-2">
+                <div key={k} className="rounded-xl bg-[var(--surface)] py-2">
                   <div className="text-[10px] font-bold text-[var(--muted)]">{k}</div>
                   <div className="text-base font-extrabold text-[var(--gold-ink)] mt-0.5">{v}</div>
                 </div>
@@ -319,7 +294,7 @@ export function PlayerProfileView({
               <button
                 type="button"
                 onClick={() => onOpenCharacter?.(profile.equippedCharacter!.id)}
-                className="w-full rounded-2xl bg-[#0a0908] hover:bg-[#13110e] p-4 flex items-center justify-between gap-4 text-left cursor-pointer transition-colors"
+                className="w-full rounded-2xl bg-[var(--card)] hover:bg-[var(--card-hover)] border border-[var(--border-soft)] p-4 flex items-center justify-between gap-4 text-left cursor-pointer transition-colors"
               >
                 <div className="flex items-center gap-4 min-w-0">
                   <div className="w-16 h-20 rounded-xl overflow-hidden bg-black shrink-0">
@@ -359,7 +334,7 @@ export function PlayerProfileView({
               </h2>
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 tabular-nums">
                 {rankEntries.map(([board, r]) => (
-                  <div key={board} className="rounded-2xl bg-[#0a0908] p-3 text-center">
+                  <div key={board} className="rounded-2xl bg-[var(--card)]/70 border border-[var(--border-soft)] p-3 text-center">
                     <div className="text-[11px] uppercase text-[var(--muted)]">
                       {BOARD_LABELS[board] ?? board}
                     </div>
@@ -372,6 +347,7 @@ export function PlayerProfileView({
               </div>
             </section>
           )}
+          </div>
         </div>
       ) : null}
     </div>

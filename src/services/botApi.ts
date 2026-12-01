@@ -5,7 +5,16 @@ import {
   type CharacterDetailInfo,
   type CharacterEntry,
   type GemPackage,
+  type GuildActiveJob,
+  type GuildBoardData,
+  type GuildBoardSlip,
+  type GuildDetail,
+  type GuildMember,
+  type GuildShopData,
+  type GuildSummary,
   type LeaderboardEntry,
+  type MyGuildMemberInfo,
+  type MyGuildResponse,
   type PokemonRegion,
   type PokemonStarter,
   type PremiumPlan,
@@ -14,6 +23,10 @@ import {
   type SeasonTierItem,
   type ShopEntry,
 } from '../data/botData';
+import {
+  sanitizePlayerCosmetics,
+  type PlayerCosmetics,
+} from '../data/goldStylePack';
 import {
   cleanServerText,
   isSafeImageUrl,
@@ -47,6 +60,7 @@ export interface LiveBotSyncResult {
   gemPackages?: GemPackage[];
   pokemonRegions?: PokemonRegion[];
   pokemonStarters?: PokemonStarter[];
+  guilds?: GuildSummary[];
   playerPatch?: Partial<PlayerState>;
   quests?: QuestProgressItem[];
   rankings?: Record<string, { position: number; of: number }>;
@@ -85,6 +99,24 @@ function newIdempotencyKey(): string {
   throw new Error('Secure random generator is unavailable.');
 }
 
+let unauthorizedHandler: (() => void) | null = null;
+
+export function setUnauthorizedHandler(handler: (() => void) | null): void {
+  unauthorizedHandler = handler;
+}
+
+interface CacheEntry {
+  expiresAt: number;
+  data: unknown;
+}
+
+const PUBLIC_CACHE_TTL_MS = 120_000;
+const responseCache = new Map<string, CacheEntry>();
+
+export function invalidateBotWorldCache(): void {
+  responseCache.clear();
+}
+
 async function apiRequest<T>(
   baseUrl: string,
   path: string,
@@ -94,64 +126,100 @@ async function apiRequest<T>(
     auth?: boolean;
     timeoutMs?: number;
     idempotencyKey?: string;
+    cacheTtlMs?: number;
   } = {}
 ): Promise<T> {
   const base = cleanBaseUrl(baseUrl);
   const method = options.method ?? 'GET';
   const mutating = !['GET', 'HEAD'].includes(method);
-  const idempKey = mutating ? (options.idempotencyKey ?? newIdempotencyKey()) : undefined;
-  const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), options.timeoutMs ?? 12_000);
-
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
-  let res: Response;
-  try {
-    res = await fetch(`/bot-proxy/api${normalizedPath}`, {
-      method,
-      credentials: 'include',
-      signal: controller.signal,
-      headers: {
-        Accept: 'application/json',
-        ...(base !== DEFAULT_BOT_API_URL ? { 'X-Bot-Api-Base': base } : {}),
-        ...(options.body !== undefined || mutating ? { 'Content-Type': 'application/json' } : {}),
-        ...(idempKey ? { 'Idempotency-Key': idempKey } : {}),
-        ...(options.auth !== false && sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {}),
-      },
-      body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
-    });
-  } catch (err) {
-    window.clearTimeout(timer);
-    if (err instanceof Error && err.name === 'AbortError') {
-      throw new Error('The Bot Server took too long to respond.');
-    }
-    throw new Error('Unable to reach the Bot Server.');
-  }
-  window.clearTimeout(timer);
+  const cacheKey = `${base}:${normalizedPath}`;
 
-  const text = await res.text();
-  let data: Record<string, unknown> = {};
-  if (text) {
+  if (!mutating && options.cacheTtlMs && options.cacheTtlMs > 0) {
+    const cached = responseCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.data as T;
+    }
+  }
+
+  const idempKey = mutating ? (options.idempotencyKey ?? newIdempotencyKey()) : undefined;
+  const maxAttempts = !mutating ? 2 : 1;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), options.timeoutMs ?? 12_000);
+
+    let res: Response;
     try {
-      data = JSON.parse(text) as Record<string, unknown>;
-    } catch {
-      data = { error: text };
+      res = await fetch(`/bot-proxy/api${normalizedPath}`, {
+        method,
+        credentials: 'include',
+        signal: controller.signal,
+        headers: {
+          Accept: 'application/json',
+          ...(base !== DEFAULT_BOT_API_URL ? { 'X-Bot-Api-Base': base } : {}),
+          ...(options.body !== undefined || mutating ? { 'Content-Type': 'application/json' } : {}),
+          ...(idempKey ? { 'Idempotency-Key': idempKey } : {}),
+          ...(options.auth !== false && sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {}),
+        },
+        body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+      });
+    } catch (err) {
+      window.clearTimeout(timer);
+      if (attempt < maxAttempts) {
+        await new Promise((r) => window.setTimeout(r, 350));
+        continue;
+      }
+      if (err instanceof Error && err.name === 'AbortError') {
+        throw new Error('The Bot Server took too long to respond.');
+      }
+      throw new Error('Unable to reach the Bot Server.');
     }
+    window.clearTimeout(timer);
+
+    if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt < maxAttempts) {
+      await new Promise((r) => window.setTimeout(r, 400));
+      continue;
+    }
+
+    const text = await res.text();
+    let data: Record<string, unknown> = {};
+    if (text) {
+      try {
+        data = JSON.parse(text) as Record<string, unknown>;
+      } catch {
+        data = { error: text };
+      }
+    }
+
+    if (!res.ok || data?.ok === false) {
+      if (res.status === 401) {
+        const hadToken = Boolean(sessionToken);
+        setAuthToken(null);
+        if (options.auth !== false && hadToken) {
+          unauthorizedHandler?.();
+        }
+      }
+      const errMsg =
+        typeof data?.error === 'string'
+          ? data.error
+          : typeof data?.message === 'string'
+            ? data.message
+            : `Request failed (${res.status})`;
+      throw new Error(errMsg);
+    }
+
+    if (!mutating && options.cacheTtlMs && options.cacheTtlMs > 0) {
+      responseCache.set(cacheKey, {
+        expiresAt: Date.now() + options.cacheTtlMs,
+        data,
+      });
+    }
+
+    return data as T;
   }
 
-  if (!res.ok || data?.ok === false) {
-    if (res.status === 401) {
-      setAuthToken(null);
-    }
-    const errMsg =
-      typeof data?.error === 'string'
-        ? data.error
-        : typeof data?.message === 'string'
-          ? data.message
-          : `Request failed (${res.status})`;
-    throw new Error(errMsg);
-  }
-
-  return data as T;
+  throw new Error('Unable to reach the Bot Server.');
 }
 
 function mapCharacterRecord(raw: Record<string, any>, apiBase: string): CharacterEntry {
@@ -279,6 +347,12 @@ function mapPlayerToPatch(p: Record<string, any>, apiBase: string): Partial<Play
     wins: Number(record.wins ?? p.wins ?? 0),
     losses: Number(record.losses ?? p.losses ?? 0),
     premiumActive: Boolean(p.premium?.active ?? p.premium),
+    title: typeof p.title === 'string' && p.title.trim() ? cleanServerText(p.title) : undefined,
+    role: typeof p.role === 'string' ? cleanServerText(p.role) : undefined,
+    isMod: Boolean(p.isMod ?? p.mod),
+    isStaff: Boolean(p.isStaff ?? p.staff),
+    isAdmin: Boolean(p.isAdmin ?? p.admin ?? p.isOwner ?? p.owner ?? p.founder),
+    guildId: typeof p.guildId === 'string' ? p.guildId : null,
     rankTitle: p.rank?.title ? cleanServerText(p.rank.title) : undefined,
     stats: {
       str: Number(statsObj.str ?? 0),
@@ -449,7 +523,13 @@ export async function buyBotShopItem(baseUrl: string, id: string, qty = 1) {
 }
 
 export async function spinBotBanner(baseUrl: string, characterId: string, count = 1) {
-  return apiRequest<{ ok: boolean; won?: boolean; message?: string }>(
+  return apiRequest<{
+    ok: boolean;
+    won?: boolean;
+    message?: string;
+    rewardLabel?: string;
+    character?: { id?: string; name?: string; rarity?: string; image?: string } | null;
+  }>(
     baseUrl,
     `/characters/${encodeURIComponent(characterId)}/spin`,
     { method: 'POST', body: { count } }
@@ -554,6 +634,7 @@ export async function fetchBotPublicPlayer(
   const profile: PublicPlayerProfile = {
     uid: String(p.uid ?? cleanUid),
     name: cleanServerText(p.name, 'Hunter'),
+    handle: typeof p.username === 'string' ? p.username : undefined,
     title: p.title ? cleanServerText(p.title) : undefined,
     bio: p.bio ? cleanServerText(p.bio) : undefined,
     avatarUrl:
@@ -595,6 +676,21 @@ export async function fetchBotPublicPlayer(
     deepestFloor: Number(dungeonObj.deepestFloor ?? 0),
     conquered: Number(dungeonObj.conquered ?? 0),
     premiumActive: Boolean(p.premium?.active ?? p.premium),
+    role: typeof p.role === 'string' ? cleanServerText(p.role) : undefined,
+    isMod: Boolean(p.isMod ?? p.mod),
+    isStaff: Boolean(p.isStaff ?? p.staff),
+    isAdmin: Boolean(p.isAdmin ?? p.admin ?? p.isOwner ?? p.owner ?? p.founder),
+    guildId: typeof p.guildId === 'string' ? p.guildId : null,
+    badges: Array.isArray(p.badges)
+      ? p.badges
+          .filter((b: unknown): b is Record<string, any> => Boolean(b && typeof b === 'object'))
+          .map((b) => ({
+            id: String(b.id ?? ''),
+            name: cleanServerText(b.name, 'Badge'),
+            emoji: typeof b.emoji === 'string' ? b.emoji : undefined,
+            image: typeof b.image === 'string' ? resolveItemArtUrl(b.image, base) : undefined,
+          }))
+      : [],
     isSelf: Boolean(res.isSelf),
     registeredAt: typeof p.registeredAt === 'string' ? p.registeredAt : undefined,
     equippedCharacter: eqChar
@@ -702,6 +798,10 @@ export async function fetchBotLeaderboard(
       display: cleanServerText(r.display, String(r.score ?? 0)),
       rankTitle: r.rank?.title ? cleanServerText(r.rank.title) : undefined,
       premium: Boolean(r.premium),
+      role: typeof r.role === 'string' ? cleanServerText(r.role) : undefined,
+      isMod: Boolean(r.isMod ?? r.mod),
+      isStaff: Boolean(r.isStaff ?? r.staff),
+      isAdmin: Boolean(r.isAdmin ?? r.admin ?? r.isOwner ?? r.owner ?? r.founder),
       accent: palette[idx % palette.length],
       avatarUrl: rawAvatar,
     };
@@ -761,9 +861,13 @@ export async function searchBotPlayers(
 
 export async function fetchBotWorldData(
   baseUrl: string,
-  currentSignedIn: boolean
+  currentSignedIn: boolean,
+  forceRefresh = false
 ): Promise<LiveBotSyncResult> {
   const base = cleanBaseUrl(baseUrl);
+  if (forceRefresh) {
+    invalidateBotWorldCache();
+  }
 
   try {
     const health = await apiRequest<{ ok?: boolean; players?: number; bots?: { connected?: number } }>(
@@ -781,18 +885,20 @@ export async function fetchBotWorldData(
       boardRes,
       premiumRes,
       pokeMetaRes,
+      guildsRes,
       meRes,
       questsRes,
       ranksRes,
     ] = await Promise.allSettled([
-      apiRequest<Record<string, any>>(base, '/meta', { auth: false }),
-      apiRequest<Record<string, any>>(base, '/shop'),
+      apiRequest<Record<string, any>>(base, '/meta', { auth: false, cacheTtlMs: PUBLIC_CACHE_TTL_MS }),
+      apiRequest<Record<string, any>>(base, '/shop', { cacheTtlMs: PUBLIC_CACHE_TTL_MS }),
       apiRequest<Record<string, any>>(base, '/season'),
       apiRequest<{ ok: boolean; characters?: Array<Record<string, any>> }>(base, '/characters'),
       apiRequest<{ ok: boolean; banners?: Array<Record<string, any>> }>(base, '/spins'),
       fetchBotLeaderboard(base, 'wealth', 15),
-      apiRequest<Record<string, any>>(base, '/premium'),
-      apiRequest<Record<string, any>>(base, '/pokemon/meta', { auth: false }),
+      apiRequest<Record<string, any>>(base, '/premium', { auth: false, cacheTtlMs: PUBLIC_CACHE_TTL_MS }),
+      apiRequest<Record<string, any>>(base, '/pokemon/meta', { auth: false, cacheTtlMs: PUBLIC_CACHE_TTL_MS }),
+      apiRequest<{ guilds?: Array<Record<string, any>> }>(base, '/guilds', { auth: false }),
       currentSignedIn || hasAuthToken()
         ? apiRequest<{ ok: boolean; player?: Record<string, any> }>(base, '/me')
         : Promise.resolve(null),
@@ -1011,6 +1117,10 @@ export async function fetchBotWorldData(
       result.pokemonStarters = Array.isArray(pokeMetaRes.value.starters) ? pokeMetaRes.value.starters : [];
     }
 
+    if (guildsRes.status === 'fulfilled' && Array.isArray(guildsRes.value?.guilds)) {
+      result.guilds = guildsRes.value.guilds.map((g, idx) => mapGuildSummary(g, base, idx));
+    }
+
     if (meRes.status === 'fulfilled' && meRes.value?.player) {
       const patch = mapPlayerToPatch(meRes.value.player, base);
       if (patch.uid && (!patch.pfpUrl || !patch.bannerUrl)) {
@@ -1062,4 +1172,486 @@ export async function fetchBotWorldData(
       error: err instanceof Error ? err.message : 'Unable to reach Bot Server.',
     };
   }
+}
+
+function mapQuestsPayload(raw: Record<string, any> | null | undefined): QuestProgressItem[] {
+  if (!raw) return [];
+  const rawList = Array.isArray(raw.quests)
+    ? raw.quests
+    : Array.isArray(raw.daily)
+      ? [...raw.daily, ...(raw.weekly ?? [])]
+      : [];
+  return rawList.map((q: Record<string, any>) => ({
+    id: String(q.id ?? ''),
+    name: cleanServerText(q.name ?? q.title, 'Quest'),
+    desc: cleanServerText(q.description ?? q.desc, ''),
+    track: cleanServerText(q.track ?? q.period, 'daily'),
+    current: Number(q.progress ?? q.current ?? 0),
+    goal: Number(q.goal ?? q.target ?? 1),
+    claimed: Boolean(q.claimed),
+    ready: Boolean(q.ready ?? (!q.claimed && Number(q.progress ?? 0) >= Number(q.goal ?? 1))),
+    rewardLabel: cleanServerText(q.rewardLabel, ''),
+  }));
+}
+
+export async function syncBotPlayerOnly(baseUrl: string): Promise<{
+  playerPatch?: Partial<PlayerState>;
+  quests?: QuestProgressItem[];
+  rankings?: Record<string, { position: number; of: number }>;
+}> {
+  const base = cleanBaseUrl(baseUrl);
+  const [meRes, questsRes, ranksRes] = await Promise.allSettled([
+    apiRequest<{ ok: boolean; player?: Record<string, any> }>(base, '/me'),
+    apiRequest<Record<string, any>>(base, '/quests'),
+    apiRequest<{ ok: boolean; rankings?: Record<string, { position: number; of: number }> }>(
+      base,
+      '/me/rankings'
+    ),
+  ]);
+
+  let playerPatch: Partial<PlayerState> | undefined;
+  if (meRes.status === 'fulfilled' && meRes.value?.player) {
+    playerPatch = mapPlayerToPatch(meRes.value.player, base);
+    if (playerPatch.uid && (!playerPatch.pfpUrl || !playerPatch.bannerUrl)) {
+      const pub = await fetchBotPublicPlayer(base, playerPatch.uid).catch(() => null);
+      if (pub) {
+        if (!playerPatch.pfpUrl && pub.avatarUrl) playerPatch.pfpUrl = pub.avatarUrl;
+        if (!playerPatch.bannerUrl && pub.bannerUrl) playerPatch.bannerUrl = pub.bannerUrl;
+      }
+    }
+  }
+
+  let quests: QuestProgressItem[] | undefined;
+  if (questsRes.status === 'fulfilled' && questsRes.value) {
+    quests = mapQuestsPayload(questsRes.value);
+  }
+
+  let rankings: Record<string, { position: number; of: number }> | undefined;
+  if (ranksRes.status === 'fulfilled' && ranksRes.value?.rankings && typeof ranksRes.value.rankings === 'object') {
+    const cleanRankings: Record<string, { position: number; of: number }> = {};
+    for (const [boardKey, val] of Object.entries(ranksRes.value.rankings)) {
+      if (val && typeof val === 'object' && typeof val.position === 'number') {
+        cleanRankings[boardKey] = {
+          position: val.position,
+          of: Number(val.of ?? 0),
+        };
+      }
+    }
+    rankings = cleanRankings;
+  }
+
+  return { playerPatch, quests, rankings };
+}
+
+/* ────────────────────────────── GUILDS (READ-ONLY) ──────────────────────── */
+
+function mapGuildSummary(raw: Record<string, any>, apiBase: string, idx = 0): GuildSummary {
+  const id = String(raw.id ?? '');
+  const rawImage =
+    typeof raw.image === 'string' && raw.image.trim()
+      ? raw.image
+      : `/api/guilds/${encodeURIComponent(id)}/image`;
+  const rawBanner =
+    typeof raw.images?.banner === 'string' && raw.images.banner.trim()
+      ? raw.images.banner
+      : null;
+  const rawPfp =
+    typeof raw.images?.pfp === 'string' && raw.images.pfp.trim()
+      ? raw.images.pfp
+      : null;
+
+  return {
+    id,
+    name: cleanServerText(raw.name, id || 'Guild'),
+    emoji: typeof raw.emoji === 'string' ? raw.emoji : undefined,
+    image: resolveItemArtUrl(rawImage, apiBase),
+    images: {
+      banner: rawBanner ? resolveItemArtUrl(rawBanner, apiBase) : null,
+      pfp: rawPfp ? resolveItemArtUrl(rawPfp, apiBase) : null,
+      updatedAt: raw.images?.updatedAt != null ? Number(raw.images.updatedAt) : undefined,
+    },
+    rank: raw.rank != null ? Number(raw.rank) : idx >= 0 ? idx + 1 : 0,
+    power: Number(raw.power ?? 0),
+    memberCount: Number(raw.memberCount ?? (Array.isArray(raw.members) ? raw.members.length : 0)),
+    leader:
+      raw.leader && typeof raw.leader === 'object'
+        ? {
+            id: String(raw.leader.id ?? ''),
+            name: cleanServerText(raw.leader.name, 'Guild Leader'),
+            level: Number(raw.leader.level ?? 1),
+          }
+        : null,
+    tier:
+      raw.tier && typeof raw.tier === 'object'
+        ? {
+            id: String(raw.tier.id ?? ''),
+            name: cleanServerText(raw.tier.name, 'Outpost'),
+            rank: Number(raw.tier.rank ?? 0),
+            emoji: typeof raw.tier.emoji === 'string' ? raw.tier.emoji : null,
+            blurb: typeof raw.tier.blurb === 'string' ? cleanServerText(raw.tier.blurb) : undefined,
+          }
+        : null,
+    treasury: Number(raw.treasury ?? 0),
+    donations: raw.donations != null ? Number(raw.donations) : undefined,
+    nextTier:
+      raw.nextTier && typeof raw.nextTier === 'object'
+        ? {
+            id: String(raw.nextTier.id ?? ''),
+            name: cleanServerText(raw.nextTier.name, 'Next Tier'),
+            rank: Number(raw.nextTier.rank ?? 0),
+            treasury: Number(raw.nextTier.treasury ?? 0),
+            toGo: Number(raw.nextTier.toGo ?? 0),
+          }
+        : null,
+    perks:
+      raw.perks && typeof raw.perks === 'object'
+        ? {
+            spoilsPct: Number(raw.perks.spoilsPct ?? 0),
+            duelSlots: Number(raw.perks.duelSlots ?? 0),
+            restPct: Number(raw.perks.restPct ?? 0),
+          }
+        : null,
+    description: typeof raw.description === 'string' ? cleanServerText(raw.description) : undefined,
+    oath: typeof raw.oath === 'string' ? cleanServerText(raw.oath) : undefined,
+    tag: typeof raw.tag === 'string' ? cleanServerText(raw.tag) : undefined,
+    motd:
+      raw.motd && typeof raw.motd === 'object' && typeof raw.motd.text === 'string'
+        ? {
+            text: cleanServerText(raw.motd.text),
+            by: typeof raw.motd.by === 'string' ? raw.motd.by : undefined,
+            at: raw.motd.at != null ? Number(raw.motd.at) : undefined,
+          }
+        : null,
+  };
+}
+
+function mapGuildSlip(raw: Record<string, any>): GuildBoardSlip {
+  const rewardObj = raw.reward && typeof raw.reward === 'object' ? raw.reward : null;
+  const fallbackRewardParts: string[] = [];
+  if (rewardObj?.solars) fallbackRewardParts.push(`${Number(rewardObj.solars).toLocaleString('en-US')} Solars`);
+  if (rewardObj?.fame) fallbackRewardParts.push(`${Number(rewardObj.fame).toLocaleString('en-US')} Fame`);
+  if (rewardObj?.gems) fallbackRewardParts.push(`${Number(rewardObj.gems).toLocaleString('en-US')} Gems`);
+
+  return {
+    id: String(raw.id ?? ''),
+    name: cleanServerText(raw.name, 'Noticeboard Job'),
+    rank: cleanServerText(raw.rank, 'copper').toLowerCase(),
+    rankLabel: cleanServerText(raw.rankLabel ?? raw.rank, 'Job'),
+    minLevel: Number(raw.minLevel ?? 1),
+    summary: cleanServerText(raw.summary ?? raw.description, ''),
+    rewardLabel: cleanServerText(raw.rewardLabel, fallbackRewardParts.join(' · ') || 'Guild Reward'),
+    sharedElsewhere: Boolean(raw.sharedElsewhere),
+    steps: Array.isArray(raw.steps)
+      ? raw.steps.map((st: Record<string, any>, idx: number) => ({
+          index: Number(st.index ?? idx),
+          kind: cleanServerText(st.kind, 'step'),
+          label: cleanServerText(st.label, 'Complete task'),
+          done: typeof st.done === 'boolean' ? st.done : undefined,
+          progress: st.progress != null ? Number(st.progress) : undefined,
+          goal: st.goal != null ? Number(st.goal) : undefined,
+        }))
+      : [],
+  };
+}
+
+function mapGuildActiveJob(raw: Record<string, any> | null | undefined): GuildActiveJob | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const slip = raw.slip && typeof raw.slip === 'object' ? raw.slip : raw;
+  const name = cleanServerText(slip.name ?? raw.name, '');
+  if (!name) return null;
+
+  const progress =
+    raw.progress != null
+      ? Number(raw.progress)
+      : raw.current != null
+        ? Number(raw.current)
+        : undefined;
+  const goal =
+    raw.goal != null
+      ? Number(raw.goal)
+      : raw.target != null
+        ? Number(raw.target)
+        : undefined;
+
+  return {
+    id: typeof slip.id === 'string' ? slip.id : typeof raw.id === 'string' ? raw.id : undefined,
+    name,
+    rankLabel: cleanServerText(slip.rankLabel ?? slip.rank ?? raw.rankLabel, ''),
+    summary: cleanServerText(slip.summary ?? raw.summary, ''),
+    rewardLabel: cleanServerText(slip.rewardLabel ?? raw.rewardLabel, ''),
+    stepIndex: raw.stepIndex != null ? Number(raw.stepIndex) : undefined,
+    progress,
+    goal,
+    progressLabel: cleanServerText(raw.progressLabel ?? raw.statusLabel, ''),
+    completed: Boolean(raw.completed ?? raw.done ?? (goal != null && progress != null && progress >= goal)),
+    steps: Array.isArray(slip.steps)
+      ? slip.steps.map((st: Record<string, any>, idx: number) => ({
+          index: Number(st.index ?? idx),
+          kind: cleanServerText(st.kind, 'step'),
+          label: cleanServerText(st.label, 'Step'),
+          done: typeof st.done === 'boolean' ? st.done : undefined,
+          progress: st.progress != null ? Number(st.progress) : undefined,
+          goal: st.goal != null ? Number(st.goal) : undefined,
+        }))
+      : [],
+  };
+}
+
+function mapGuildBoardData(raw: Record<string, any> | null | undefined): GuildBoardData | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const slips = Array.isArray(raw.slips) ? raw.slips.map(mapGuildSlip) : [];
+  const activeRaw = raw.activeJob ?? raw.active ?? raw.job ?? raw.current ?? null;
+  return {
+    dayStart: raw.dayStart != null ? Number(raw.dayStart) : undefined,
+    postedCount: Number(raw.postedCount ?? slips.length),
+    turninCap: Number(raw.turninCap ?? 3),
+    gemCap: raw.gemCap != null ? Number(raw.gemCap) : undefined,
+    turninsToday: raw.turninsToday != null ? Number(raw.turninsToday) : undefined,
+    slips,
+    activeJob: mapGuildActiveJob(activeRaw),
+  };
+}
+
+export async function fetchBotGuilds(baseUrl: string): Promise<GuildSummary[]> {
+  const base = cleanBaseUrl(baseUrl);
+  const res = await apiRequest<{ guilds?: Array<Record<string, any>> }>(base, '/guilds', {
+    auth: false,
+  });
+  return Array.isArray(res.guilds)
+    ? res.guilds.map((g, idx) => mapGuildSummary(g, base, idx))
+    : [];
+}
+
+export async function fetchBotGuildDetail(baseUrl: string, guildId: string): Promise<GuildDetail> {
+  const base = cleanBaseUrl(baseUrl);
+  const res = await apiRequest<Record<string, any>>(
+    base,
+    `/guilds/${encodeURIComponent(guildId)}`,
+    { auth: false }
+  );
+  const summary = mapGuildSummary(res, base, -1);
+  const members: GuildMember[] = Array.isArray(res.members)
+    ? res.members.map((m: Record<string, any>) => ({
+        id: String(m.id ?? ''),
+        name: cleanServerText(m.name, 'Hunter'),
+        level: Number(m.level ?? 1),
+        tag: typeof m.tag === 'string' ? cleanServerText(m.tag) : undefined,
+        role: {
+          id: String(m.role?.id ?? 'recruit'),
+          name: cleanServerText(m.role?.name, 'Recruit'),
+          emoji: typeof m.role?.emoji === 'string' ? m.role.emoji : undefined,
+          min: m.role?.min != null ? Number(m.role.min) : undefined,
+        },
+        score: Number(m.score ?? 0),
+        floors: Number(m.floors ?? 0),
+        donated: Number(m.donated ?? 0),
+        avatarUrl:
+          typeof m.avatarUrl === 'string' && m.avatarUrl.trim()
+            ? resolveItemArtUrl(m.avatarUrl, base)
+            : null,
+        bannerUrl:
+          typeof m.bannerUrl === 'string' && m.bannerUrl.trim()
+            ? resolveItemArtUrl(m.bannerUrl, base)
+            : null,
+        joinedAt: m.joinedAt != null ? Number(m.joinedAt) : undefined,
+      }))
+    : [];
+
+  return {
+    ...summary,
+    members,
+    board: mapGuildBoardData(res.board),
+  };
+}
+
+export async function fetchBotGuildBoard(baseUrl: string, guildId: string): Promise<GuildBoardData> {
+  const base = cleanBaseUrl(baseUrl);
+  const res = await apiRequest<Record<string, any>>(
+    base,
+    `/guilds/${encodeURIComponent(guildId)}/board`,
+    { auth: false }
+  );
+  return (
+    mapGuildBoardData(res) ?? {
+      postedCount: 0,
+      turninCap: 3,
+      slips: [],
+    }
+  );
+}
+
+export async function fetchBotGuildShop(baseUrl: string, guildId: string): Promise<GuildShopData> {
+  const base = cleanBaseUrl(baseUrl);
+  const res = await apiRequest<Record<string, any>>(
+    base,
+    `/guilds/${encodeURIComponent(guildId)}/shop`,
+    { auth: false }
+  );
+  const rawBanner =
+    typeof res.shopBanner === 'string' && res.shopBanner.trim()
+      ? res.shopBanner
+      : typeof res.guild?.shopBanner === 'string' && res.guild.shopBanner.trim()
+        ? res.guild.shopBanner
+        : typeof res.guild?.image === 'string'
+          ? res.guild.image
+          : `/api/guilds/${encodeURIComponent(guildId)}/image`;
+
+  const items = Array.isArray(res.items)
+    ? res.items.map((item: Record<string, any>) => {
+        const rarity = cleanServerText(item.rarity, 'common').toLowerCase();
+        const buyPrice = item.buyPrice != null ? Number(item.buyPrice) : undefined;
+        return {
+          id: String(item.id ?? ''),
+          name: cleanServerText(item.name, 'Guild Item'),
+          image: resolveItemArtUrl(item.image ?? `/assets/items/${item.id}.png`, base),
+          description: cleanServerText(item.description, ''),
+          rarity,
+          type: cleanServerText(item.type, 'equipment').toLowerCase(),
+          slot: typeof item.slot === 'string' ? item.slot : null,
+          levelReq: Number(item.levelReq ?? 1),
+          priceLabel: cleanServerText(
+            item.priceLabel,
+            buyPrice != null ? `${buyPrice.toLocaleString('en-US')} Solars` : 'Guild Armory'
+          ),
+          buyPrice,
+          statBonuses:
+            item.statBonuses && typeof item.statBonuses === 'object' ? item.statBonuses : null,
+          guildBound: Boolean(item.guildBound),
+          colors: RARITY_COLORS[rarity] ?? RARITY_COLORS.common,
+        };
+      })
+    : [];
+
+  return {
+    guildId: String(res.guild?.id ?? guildId),
+    guildName: cleanServerText(res.guild?.name, 'Guild Armory'),
+    shopBanner: resolveItemArtUrl(rawBanner, base),
+    items,
+  };
+}
+
+export async function fetchBotMyGuild(baseUrl: string): Promise<MyGuildResponse> {
+  const base = cleanBaseUrl(baseUrl);
+  const res = await apiRequest<Record<string, any>>(base, '/guilds/me');
+
+  const guild =
+    res.guild && typeof res.guild === 'object'
+      ? mapGuildSummary(res.guild, base, 0)
+      : null;
+
+  let me: MyGuildMemberInfo | null = null;
+  if (res.me && typeof res.me === 'object') {
+    const rawNext = res.me.toNextRole;
+    let toNextRole: MyGuildMemberInfo['toNextRole'] = null;
+    if (rawNext && typeof rawNext === 'object') {
+      toNextRole = {
+        name: cleanServerText(rawNext.name ?? rawNext.role?.name, ''),
+        emoji: typeof (rawNext.emoji ?? rawNext.role?.emoji) === 'string'
+          ? String(rawNext.emoji ?? rawNext.role?.emoji)
+          : undefined,
+        toGo:
+          rawNext.toGo != null
+            ? Number(rawNext.toGo)
+            : rawNext.remaining != null
+              ? Number(rawNext.remaining)
+              : undefined,
+        label: typeof rawNext.label === 'string' ? cleanServerText(rawNext.label) : undefined,
+      };
+    } else if (typeof rawNext === 'number' || typeof rawNext === 'string') {
+      toNextRole = { label: String(rawNext) };
+    }
+
+    me = {
+      name: res.me.name ? cleanServerText(res.me.name) : undefined,
+      level: res.me.level != null ? Number(res.me.level) : undefined,
+      role:
+        res.me.role && typeof res.me.role === 'object'
+          ? {
+              id: String(res.me.role.id ?? ''),
+              name: cleanServerText(res.me.role.name, 'Member'),
+              emoji: typeof res.me.role.emoji === 'string' ? res.me.role.emoji : undefined,
+              min: res.me.role.min != null ? Number(res.me.role.min) : undefined,
+            }
+          : null,
+      score: res.me.score != null ? Number(res.me.score) : undefined,
+      floors: res.me.floors != null ? Number(res.me.floors) : undefined,
+      donated: res.me.donated != null ? Number(res.me.donated) : undefined,
+      isLeader: Boolean(res.me.isLeader),
+      toNextRole,
+    };
+  }
+
+  return {
+    guild,
+    me,
+    board: mapGuildBoardData(res.board),
+    guilds: Array.isArray(res.guilds)
+      ? res.guilds.map((g: Record<string, any>, idx: number) => mapGuildSummary(g, base, idx))
+      : [],
+  };
+}
+
+/* ────────────────────── PLAYER COSMETICS (PREMIUM SYNC) ──────────────────── */
+
+export async function fetchAllPlayerStyles(): Promise<Record<string, PlayerCosmetics>> {
+  try {
+    const res = await fetch('/api/player-styles', { headers: { Accept: 'application/json' } });
+    if (!res.ok) return {};
+    const data = (await res.json()) as { ok?: boolean; styles?: Record<string, Partial<PlayerCosmetics>> };
+    const out: Record<string, PlayerCosmetics> = {};
+    if (data?.styles && typeof data.styles === 'object') {
+      for (const [uid, style] of Object.entries(data.styles)) {
+        out[uid] = sanitizePlayerCosmetics(style);
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export async function saveMyPlayerStyle(
+  baseUrl: string,
+  style: PlayerCosmetics
+): Promise<{ uid: string; style: PlayerCosmetics }> {
+  const base = cleanBaseUrl(baseUrl);
+  const res = await fetch('/api/player-styles/me', {
+    method: 'PUT',
+    credentials: 'include',
+    headers: {
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+      ...(base !== DEFAULT_BOT_API_URL ? { 'X-Bot-Api-Base': base } : {}),
+      ...(sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {}),
+    },
+    body: JSON.stringify(sanitizePlayerCosmetics(style)),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    uid?: string;
+    style?: PlayerCosmetics;
+    error?: string;
+  };
+  if (!res.ok || data?.ok === false || !data.style || !data.uid) {
+    throw new Error(data?.error || 'Unable to save profile style.');
+  }
+  return { uid: data.uid, style: sanitizePlayerCosmetics(data.style) };
+}
+
+export async function resetMyPlayerStyle(baseUrl: string): Promise<{ uid: string }> {
+  const base = cleanBaseUrl(baseUrl);
+  const res = await fetch('/api/player-styles/me', {
+    method: 'DELETE',
+    credentials: 'include',
+    headers: {
+      Accept: 'application/json',
+      ...(base !== DEFAULT_BOT_API_URL ? { 'X-Bot-Api-Base': base } : {}),
+      ...(sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {}),
+    },
+  });
+  const data = (await res.json().catch(() => ({}))) as { ok?: boolean; uid?: string; error?: string };
+  if (!res.ok || data?.ok === false) {
+    throw new Error(data?.error || 'Unable to reset profile style.');
+  }
+  return { uid: data.uid ?? '' };
 }

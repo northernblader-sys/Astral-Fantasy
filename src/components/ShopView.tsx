@@ -1,7 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { ShopEntry } from '../data/botData';
-import { filterShopItems, type PlayerState } from '../engine/gameRules';
-import { GoldIcon, ShopItemArtwork } from './Icons';
+import {
+  checkShopPurchaseEligibility,
+  filterShopItems,
+  type PlayerState,
+} from '../engine/gameRules';
+import { GoldIcon, ShopHeroBackdrop, ShopItemArtwork } from './Icons';
 
 interface ShopViewProps {
   state: PlayerState;
@@ -10,6 +14,7 @@ interface ShopViewProps {
   onRefresh: () => void;
   onBuyItem: (item: ShopEntry) => Promise<void>;
   onRequireLogin: () => void;
+  onOpenPremium?: () => void;
   onBack: () => void;
 }
 
@@ -22,13 +27,14 @@ export function ShopView({
   onRefresh,
   onBuyItem,
   onRequireLogin,
+  onOpenPremium,
   onBack,
 }: ShopViewProps) {
   const [shelfKey, setShelfKey] = useState<string>('all');
   const [rarityFilter, setRarityFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedItem, setSelectedItem] = useState<ShopEntry | null>(null);
-  const [buyingId, setBuyingId] = useState<string | null>(null);
+  const [buyingIds, setBuyingIds] = useState<Set<string>>(() => new Set());
   const dialogRef = useRef<HTMLDialogElement>(null);
 
   const shelves = useMemo(() => {
@@ -65,146 +71,178 @@ export function ShopView({
       onRequireLogin();
       return;
     }
+    if (buyingIds.has(item.id)) return;
+    setBuyingIds((prev) => new Set(prev).add(item.id));
     try {
-      setBuyingId(item.id);
       await onBuyItem(item);
       setSelectedItem(null);
     } finally {
-      setBuyingId(null);
+      setBuyingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(item.id);
+        return next;
+      });
     }
   };
 
   const totalOwnedCount = state.inventory.reduce((acc, s) => acc + s.qty, 0);
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={onBack}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white/[0.06] hover:bg-white/[0.12] text-xs font-bold text-[var(--ink)] cursor-pointer transition-colors shrink-0"
-          >
-            <GoldIcon name="back" className="w-4 h-4 text-[var(--gold-ink)]" />
-            Back
-          </button>
-          <div>
-            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">Game Shop</h1>
-            <p className="text-xs text-[var(--muted)] mt-0.5 tabular-nums">
+    <div className="space-y-5 pb-6">
+      {/* Engraved Full-Bleed Shop Hero */}
+      <section
+        aria-label="Game Shop"
+        className="relative w-full overflow-hidden pt-5 sm:pt-7 pb-7 sm:pb-9 min-h-[210px] sm:min-h-[250px] flex flex-col justify-between"
+      >
+        <ShopHeroBackdrop />
+
+        <div className="relative z-10 w-full max-w-6xl mx-auto px-4 sm:px-6 flex-1 flex flex-col justify-between gap-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={onBack}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-black/55 hover:bg-black/75 backdrop-blur-md border border-white/15 text-xs font-bold text-white cursor-pointer transition-colors shrink-0"
+            >
+              <GoldIcon name="back" className="w-4 h-4 text-[var(--gold1)]" />
+              Back
+            </button>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              {onOpenPremium && (
+                <button
+                  type="button"
+                  onClick={onOpenPremium}
+                  className="btn-outline-gold px-3.5 py-1.5 text-xs cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap bg-black/45 backdrop-blur-md"
+                >
+                  <GoldIcon name="crown" className="w-3.5 h-3.5" />
+                  Premium Plans
+                </button>
+              )}
+              {state.signedIn ? (
+                <div className="inline-flex items-center gap-2.5 sm:gap-3 px-3 sm:px-3.5 py-1.5 rounded-full bg-black/50 backdrop-blur-md border border-white/10 text-xs sm:text-sm font-bold tabular-nums whitespace-nowrap shrink-0">
+                  <span className="text-[var(--gold1)] inline-flex items-center gap-1.5">
+                    <GoldIcon name="gem" className="w-3.5 h-3.5" />
+                    {state.gems.toLocaleString('en-US')} Gems
+                  </span>
+                  <span className="text-white/40" aria-hidden="true">
+                    ·
+                  </span>
+                  <span className="text-white inline-flex items-center gap-1.5">
+                    <GoldIcon name="coin" className="w-3.5 h-3.5 text-[var(--gold1)]" />
+                    {state.solars.toLocaleString('en-US')} Solars
+                  </span>
+                  <span className="text-white/40 hidden sm:inline" aria-hidden="true">
+                    ·
+                  </span>
+                  <span className="text-white/75 hidden sm:inline">Bag ({totalOwnedCount})</span>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onRequireLogin}
+                  className="btn-gold px-4 py-1.5 text-xs cursor-pointer whitespace-nowrap"
+                >
+                  Sign in to buy
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="max-w-lg space-y-1">
+            <span className="text-[11px] font-bold uppercase tracking-[0.16em] text-[var(--gold1)]">
+              Armory, Potions &amp; Relics
+            </span>
+            <h1 className="text-3xl sm:text-5xl font-extrabold tracking-tight text-white drop-shadow-[0_2px_16px_rgba(0,0,0,0.9)]">
+              Game Shop
+            </h1>
+            <p className="text-xs sm:text-sm text-white/80 tabular-nums drop-shadow-[0_1px_10px_rgba(0,0,0,0.85)]">
               {items.length > 0
                 ? `${items.length} live items across ${shelves.length} shelves`
                 : 'Live catalog from Astral Bot'}
             </p>
           </div>
         </div>
-
-        {state.signedIn ? (
-          <div className="flex flex-wrap items-center gap-4 text-sm font-bold tabular-nums">
-            <span className="text-[var(--gold-ink)] inline-flex items-center gap-1.5">
-              <GoldIcon name="gem" className="w-4 h-4" />
-              {state.gems.toLocaleString('en-US')} Gems
-            </span>
-            <span className="text-[var(--muted)]" aria-hidden="true">
-              ·
-            </span>
-            <span className="text-[var(--ink)] inline-flex items-center gap-1.5">
-              <GoldIcon name="coin" className="w-4 h-4 text-[var(--gold-ink)]" />
-              {state.solars.toLocaleString('en-US')} Solars
-            </span>
-            <span className="text-[var(--muted)]" aria-hidden="true">
-              ·
-            </span>
-            <span className="text-[var(--muted)]">Bag ({totalOwnedCount})</span>
-          </div>
-        ) : (
-          <button
-            type="button"
-            onClick={onRequireLogin}
-            className="btn-gold px-4 py-2 text-xs cursor-pointer whitespace-nowrap"
-          >
-            Sign in to buy
-          </button>
-        )}
-      </div>
+      </section>
 
       {/* Search & Shelf Tabs */}
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 space-y-5">
       <div className="space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center gap-3">
           <div className="relative flex-1 min-w-[200px]">
             <label htmlFor="shop-search" className="sr-only">
               Search shop items
             </label>
-            <input
-              id="shop-search"
-              type="search"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search weapons, armor, potions, relics, tools..."
-              className="w-full px-4 py-2.5 rounded-full bg-[#0a0908] text-sm text-[var(--ink)] placeholder:text-[var(--muted)] border border-white/[0.08]"
-            />
+              <input
+                id="shop-search"
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search weapons, armor, potions, relics, tools..."
+                className="w-full px-4 py-2.5 rounded-full bg-[var(--card)] text-sm text-[var(--ink)] placeholder:text-[var(--muted)] border border-[var(--border-soft)]"
+              />
+            </div>
+
+            <div className="flex items-center gap-2 overflow-x-auto pb-1 sm:pb-0">
+              <label htmlFor="shop-rarity-select" className="sr-only">
+                Filter by rarity
+              </label>
+              <select
+                id="shop-rarity-select"
+                value={rarityFilter}
+                onChange={(e) => setRarityFilter(e.target.value)}
+                className="px-3.5 py-2 rounded-full bg-[var(--card)] border border-[var(--border-soft)] text-xs font-bold text-[var(--ink)] capitalize cursor-pointer"
+              >
+                {RARITY_FILTERS.map((r) => (
+                  <option key={r} value={r} className="capitalize">
+                    {r === 'all' ? 'All Rarities' : r}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
 
-          <div className="flex items-center gap-2 overflow-x-auto pb-1 sm:pb-0">
-            <label htmlFor="shop-rarity-select" className="sr-only">
-              Filter by rarity
-            </label>
-            <select
-              id="shop-rarity-select"
-              value={rarityFilter}
-              onChange={(e) => setRarityFilter(e.target.value)}
-              className="px-3.5 py-2 rounded-full bg-[#0a0908] border border-white/[0.08] text-xs font-bold text-[var(--ink)] capitalize cursor-pointer"
-            >
-              {RARITY_FILTERS.map((r) => (
-                <option key={r} value={r} className="capitalize">
-                  {r === 'all' ? 'All Rarities' : r}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap gap-2" role="group" aria-label="Shop shelves">
-          <button
-            type="button"
-            aria-pressed={shelfKey === 'all'}
-            onClick={() => setShelfKey('all')}
-            className={`px-4 py-2 rounded-full text-xs font-bold cursor-pointer transition-colors whitespace-nowrap shrink-0 tabular-nums ${
-              shelfKey === 'all'
-                ? 'gold-fill'
-                : 'bg-[#0a0908] text-[var(--muted)] hover:text-[var(--ink)]'
-            }`}
-          >
-            All ({items.length})
-          </button>
-          {shelves.map((s) => (
+          <div className="flex flex-wrap gap-2" role="group" aria-label="Shop shelves">
             <button
-              key={s.key}
               type="button"
-              aria-pressed={shelfKey === s.key}
-              onClick={() => setShelfKey(s.key)}
+              aria-pressed={shelfKey === 'all'}
+              onClick={() => setShelfKey('all')}
               className={`px-4 py-2 rounded-full text-xs font-bold cursor-pointer transition-colors whitespace-nowrap shrink-0 tabular-nums ${
-                shelfKey === s.key
+                shelfKey === 'all'
                   ? 'gold-fill'
-                  : 'bg-[#0a0908] text-[var(--muted)] hover:text-[var(--ink)]'
+                  : 'bg-[var(--card)] text-[var(--muted)] hover:text-[var(--ink)] border border-[var(--border-soft)]'
               }`}
             >
-              {s.label} ({s.count})
+              All ({items.length})
             </button>
-          ))}
+            {shelves.map((s) => (
+              <button
+                key={s.key}
+                type="button"
+                aria-pressed={shelfKey === s.key}
+                onClick={() => setShelfKey(s.key)}
+                className={`px-4 py-2 rounded-full text-xs font-bold cursor-pointer transition-colors whitespace-nowrap shrink-0 tabular-nums ${
+                  shelfKey === s.key
+                    ? 'gold-fill'
+                    : 'bg-[var(--card)] text-[var(--muted)] hover:text-[var(--ink)] border border-[var(--border-soft)]'
+                }`}
+              >
+                {s.label} ({s.count})
+              </button>
+            ))}
+          </div>
         </div>
-      </div>
 
       {/* Loading / Empty / Full Live Grid */}
       {loading && items.length === 0 ? (
         <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
           {Array.from({ length: 8 }).map((_, idx) => (
-            <div key={idx} className="h-64 rounded-3xl bg-[#0a0908] animate-pulse" />
+            <div key={idx} className="h-64 rounded-3xl bg-[var(--card)] animate-pulse" />
           ))}
         </div>
       ) : items.length === 0 ? (
-        <div className="py-12 px-6 text-center rounded-3xl bg-[#0a0908] space-y-3">
+        <div className="py-12 px-6 text-center rounded-3xl bg-[var(--card)] border border-[var(--border-soft)] space-y-3">
           <p className="text-sm font-semibold text-[var(--ink)]">
-            Unable to load shop items from the Bot Server right now.
+            Unable to load shop items right now.
           </p>
           <button
             type="button"
@@ -215,24 +253,35 @@ export function ShopView({
           </button>
         </div>
       ) : filteredItems.length === 0 ? (
-        <p className="py-12 text-center text-sm text-[var(--muted)] rounded-3xl bg-[#0a0908]">
-          No items match your current filter.
-        </p>
+        <div className="py-12 px-6 text-center rounded-3xl bg-[var(--card)] border border-[var(--border-soft)] space-y-3">
+          <p className="text-sm text-[var(--muted)]">
+            No items match your current filter.
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              setShelfKey('all');
+              setRarityFilter('all');
+              setSearchQuery('');
+            }}
+            className="btn-outline-gold px-4 py-2 text-xs cursor-pointer"
+          >
+            Reset filters
+          </button>
+        </div>
       ) : (
         <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
-          {filteredItems.map((item) => {
+          {filteredItems.map((item, idx) => {
             const ownedQty = state.inventory.find((s) => s.id === item.id)?.qty ?? 0;
-            const levelLocked = state.signedIn && state.level < item.levelReq;
-            const canAfford =
-              !state.signedIn ||
-              (item.currency === 'gems' ? state.gems >= item.price : state.solars >= item.price);
+            const eligibility = checkShopPurchaseEligibility(item, state);
+            const isBuying = buyingIds.has(item.id);
 
             return (
               <div
                 key={item.id}
-                className="rounded-3xl p-4 sm:p-5 flex flex-col justify-between gap-3.5 relative overflow-hidden transition-transform hover:-translate-y-0.5"
+                className="rounded-2xl p-4 sm:p-5 flex flex-col justify-between gap-3.5 relative overflow-hidden transition-transform hover:-translate-y-0.5 border border-white/[0.06]"
                 style={{
-                  background: `radial-gradient(circle at 50% 0%, ${item.colors[0]}28 0%, #0a0908 68%)`,
+                  background: `radial-gradient(circle at 50% 18%, ${item.colors[0]}26 0%, transparent 72%)`,
                 }}
               >
                 <button
@@ -252,7 +301,12 @@ export function ShopView({
                   </div>
 
                   <div className="py-1.5 flex items-center justify-center w-full">
-                    <ShopItemArtwork item={item} className="w-20 h-20 sm:w-24 sm:h-24" />
+                    <ShopItemArtwork
+                      item={item}
+                      bare
+                      eager={idx < 12}
+                      className="w-20 h-20 sm:w-24 sm:h-24"
+                    />
                   </div>
 
                   <div className="w-full">
@@ -267,24 +321,31 @@ export function ShopView({
                   <div className="tabular-nums min-w-0">
                     <div className="text-sm font-extrabold text-[var(--gold-ink)] truncate">
                       {item.price.toLocaleString('en-US')}{' '}
-                      {item.currency === 'gems' ? 'Gems' : 'Solars'}
+                      {eligibility.currencyLabel}
                     </div>
-                    {item.levelReq > 1 && (
+                    {eligibility.reason ? (
+                      <div className="text-[10px] text-[var(--bad)] font-semibold truncate">
+                        {eligibility.reason}
+                      </div>
+                    ) : item.levelReq > 1 ? (
                       <div className="text-[10px] text-[var(--muted)]">Lv {item.levelReq}+</div>
-                    )}
+                    ) : null}
                   </div>
 
                   <button
                     type="button"
                     onClick={() => handleBuy(item)}
-                    disabled={buyingId === item.id || levelLocked || (state.signedIn && !canAfford)}
+                    disabled={isBuying || !eligibility.canBuy}
+                    title={eligibility.reason}
                     className="btn-gold px-3.5 py-1.5 text-xs cursor-pointer whitespace-nowrap shrink-0"
                   >
-                    {levelLocked
+                    {eligibility.levelLocked
                       ? `Lv ${item.levelReq}`
-                      : buyingId === item.id
-                        ? '...'
-                        : 'Buy'}
+                      : eligibility.insufficientFunds
+                        ? `Low ${eligibility.currencyLabel}`
+                        : isBuying
+                          ? '...'
+                          : 'Buy'}
                   </button>
                 </div>
               </div>
@@ -326,7 +387,7 @@ export function ShopView({
             </div>
 
             <div className="flex justify-center py-2">
-              <ShopItemArtwork item={selectedItem} className="w-28 h-28" />
+              <ShopItemArtwork item={selectedItem} bare eager className="w-28 h-28" />
             </div>
 
             <p className="text-sm text-[#D6CEC0] leading-relaxed">{selectedItem.desc}</p>
@@ -360,23 +421,30 @@ export function ShopView({
               )}
             </div>
 
-            <button
-              type="button"
-              disabled={buyingId === selectedItem.id}
-              onClick={() => handleBuy(selectedItem)}
-              className="btn-gold w-full py-2.5 text-sm cursor-pointer"
-            >
-              {!state.signedIn
-                ? 'Sign in to buy'
-                : buyingId === selectedItem.id
-                  ? 'Purchasing...'
-                  : `Buy for ${selectedItem.price.toLocaleString('en-US')} ${
-                      selectedItem.currency === 'gems' ? 'Gems' : 'Solars'
-                    }`}
-            </button>
+            {(() => {
+              const eligibility = checkShopPurchaseEligibility(selectedItem, state);
+              const isBuying = buyingIds.has(selectedItem.id);
+              return (
+                <button
+                  type="button"
+                  disabled={isBuying || !eligibility.canBuy}
+                  onClick={() => handleBuy(selectedItem)}
+                  className="btn-gold w-full py-2.5 text-sm cursor-pointer"
+                >
+                  {!state.signedIn
+                    ? 'Sign in to buy'
+                    : eligibility.reason
+                      ? eligibility.reason
+                      : isBuying
+                        ? 'Purchasing...'
+                        : `Buy for ${selectedItem.price.toLocaleString('en-US')} ${eligibility.currencyLabel}`}
+                </button>
+              );
+            })()}
           </div>
         )}
       </dialog>
+      </div>
     </div>
   );
 }

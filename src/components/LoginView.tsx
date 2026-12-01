@@ -8,7 +8,7 @@ import {
   verifyBotOtp,
   type LookupAccountResult,
 } from '../services/botApi';
-import { AstralBrandMark, GoldIcon } from './Icons';
+import { GoldIcon } from './Icons';
 
 interface LoginViewProps {
   botApiUrl: string;
@@ -47,6 +47,13 @@ export function LoginView({
 
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (initialNeedsRegistration) {
+      setMode('signup');
+      setSignupStep(3);
+    }
+  }, [initialNeedsRegistration]);
 
   useEffect(() => {
     if (meta?.classes?.length && !regClassId) {
@@ -195,46 +202,64 @@ export function LoginView({
     : meta?.supportGroupLink ?? null;
 
   return (
-    <div className="flex items-start lg:items-center justify-center pt-1 pb-2 sm:py-4 lg:min-h-[68vh]">
-      <div className="w-full max-w-4xl grid grid-cols-1 lg:grid-cols-[1.05fr_1fr] rounded-3xl overflow-hidden bg-[#0a0908]">
-        {/* Artwork Panel */}
-        <div className="relative min-h-[170px] lg:min-h-[540px] bg-black overflow-hidden">
-          <img
-            src="/assets/login-art.jpg"
-            alt="Astral Fantasy Realm"
-            className="w-full h-full object-cover object-center opacity-85"
-          />
-          <div
-            className="absolute inset-0"
-            style={{
-              background:
-                'linear-gradient(180deg, rgba(0,0,0,0.35) 0%, rgba(0,0,0,0.25) 45%, rgba(10,9,8,0.96) 100%)',
-            }}
-          />
-          <div className="absolute top-5 left-5 flex items-center gap-3">
-            <AstralBrandMark className="w-10 h-10" />
-            <span className="text-sm font-extrabold tracking-tight text-white">
-              Astral Fantasy
-            </span>
-          </div>
-          <div className="absolute inset-x-0 bottom-0 p-6 space-y-2">
+    <div className="relative w-full min-h-[calc(100vh-5.5rem)] flex items-start lg:items-center overflow-hidden">
+      {/* Full-bleed Ambient Artwork synced directly into var(--bg) — no boxed container */}
+      <div
+        className="pointer-events-none select-none absolute inset-x-0 top-0 h-[360px] sm:h-[420px] lg:inset-y-0 lg:left-0 lg:right-auto lg:w-[64%] lg:h-full"
+        aria-hidden="true"
+      >
+        <img
+          src="/assets/login-art.jpg"
+          alt=""
+          className="w-full h-full object-cover object-[50%_18%] opacity-85"
+        />
+        {/* Vertical melt into --bg (mobile & desktop top/bottom) */}
+        <div
+          className="absolute inset-0"
+          style={{
+            background:
+              'linear-gradient(180deg, color-mix(in srgb, var(--bg) 22%, transparent) 0%, transparent 24%, color-mix(in srgb, var(--bg) 72%, transparent) 52%, var(--bg) 86%)',
+          }}
+        />
+        {/* Desktop right-edge melt into --bg */}
+        <div
+          className="hidden lg:block absolute inset-0"
+          style={{
+            background:
+              'linear-gradient(90deg, color-mix(in srgb, var(--bg) 35%, transparent) 0%, transparent 25%, color-mix(in srgb, var(--bg) 68%, transparent) 72%, var(--bg) 98%)',
+          }}
+        />
+        {/* Subtle warm astral glow */}
+        <div
+          className="absolute inset-0"
+          style={{
+            background:
+              'radial-gradient(ellipse 65% 55% at 45% 30%, rgba(221, 174, 60, 0.14), transparent 72%)',
+          }}
+        />
+      </div>
+
+      <div className="relative z-10 w-full max-w-5xl mx-auto px-5 sm:px-8 pt-6 pb-8 lg:py-12 grid grid-cols-1 lg:grid-cols-[1.05fr_0.95fr] gap-6 lg:gap-14 items-end lg:items-center">
+        {/* Editorial Artwork Copy — floats directly over the faded backdrop */}
+        <div className="flex flex-col justify-end min-h-[245px] sm:min-h-[290px] lg:min-h-[460px]">
+          <div className="space-y-2 pt-28 sm:pt-36 lg:pt-44">
             <div className="text-[11px] font-bold uppercase tracking-[0.14em] text-[var(--gold-ink)]">
               WhatsApp Bot Sync
             </div>
-            <h1 className="text-2xl sm:text-3xl font-extrabold text-white leading-tight">
+            <h1 className="text-2xl sm:text-4xl font-extrabold text-[var(--ink)] leading-tight dark:drop-shadow-[0_2px_14px_rgba(0,0,0,0.65)]">
               Your hunter profile, live from WhatsApp
             </h1>
-            <p className="text-xs sm:text-sm text-white/75 leading-relaxed">
+            <p className="text-xs sm:text-sm text-[var(--ink)]/75 leading-relaxed max-w-md">
               Sign in with your character name or phone number to manage your inventory, equipment, spins, and standings.
             </p>
           </div>
         </div>
 
-        {/* Interactive Auth Panel */}
-        <div className="p-6 sm:p-8 flex flex-col justify-between gap-6">
+        {/* Interactive Auth Controls — synced directly on the background canvas */}
+        <div className="flex flex-col justify-between gap-6">
           <div className="space-y-6">
             <div className="flex items-center justify-between gap-3">
-              <div className="inline-flex p-1 rounded-full bg-white/[0.05]" role="tablist">
+              <div className="inline-flex p-1 rounded-full bg-[var(--surface)] backdrop-blur-sm border border-[var(--border-soft)]" role="tablist">
                 <button
                   type="button"
                   role="tab"
@@ -274,7 +299,7 @@ export function LoginView({
             {errorMsg && (
               <div
                 role="alert"
-                className="rounded-2xl bg-[#2a1212] border border-[var(--bad)]/40 px-4 py-3 text-xs font-semibold text-[var(--bad)]"
+                className="rounded-2xl bg-[#2a1212] border border-[var(--bad)]/40 px-4 py-3 text-xs font-semibold text-[#f5b4ae]"
               >
                 {errorMsg}
               </div>
@@ -303,7 +328,7 @@ export function LoginView({
                     value={usernameInput}
                     onChange={(e) => setUsernameInput(e.target.value)}
                     placeholder="e.g. Jasyne"
-                    className="w-full px-4 py-3 rounded-xl bg-black/70 border border-white/[0.1] text-sm text-[var(--ink)] placeholder:text-[var(--muted)]"
+                    className="w-full px-4 py-3 rounded-xl bg-[var(--panel)]/75 backdrop-blur-sm border border-[var(--line)] text-sm text-[var(--ink)] placeholder:text-[var(--muted)]"
                   />
                 </div>
 
@@ -326,7 +351,7 @@ export function LoginView({
                   </p>
                 </div>
 
-                <div className="rounded-2xl bg-black/70 p-4 flex items-center gap-4">
+                <div className="rounded-2xl bg-[var(--card)] border border-[var(--border-soft)] p-4 flex items-center gap-4">
                   <div className="w-14 h-14 rounded-full overflow-hidden shrink-0 bg-[#171512] flex items-center justify-center font-extrabold text-lg text-[var(--gold-ink)]">
                     {foundAccount.avatarUrl ? (
                       <img
@@ -405,7 +430,7 @@ export function LoginView({
                     value={otpDigits}
                     onChange={(e) => setOtpDigits(e.target.value.replace(/\D/g, '').slice(0, 6))}
                     placeholder="000000"
-                    className="w-full px-4 py-3 rounded-xl bg-black/70 border border-white/[0.1] text-center text-xl font-extrabold tracking-[0.35em] text-[var(--gold-ink)] tabular-nums"
+                    className="w-full px-4 py-3 rounded-xl bg-[var(--panel)]/75 backdrop-blur-sm border border-[var(--line)] text-center text-xl font-extrabold tracking-[0.35em] text-[var(--gold-ink)] tabular-nums"
                   />
                 </div>
 
@@ -457,7 +482,7 @@ export function LoginView({
                 </div>
 
                 {botWaLink && (
-                  <div className="rounded-2xl bg-black/65 p-4 space-y-2">
+                  <div className="rounded-2xl bg-[var(--card)] border border-[var(--border-soft)] p-4 space-y-2">
                     <div className="flex items-center gap-2 text-xs font-bold text-[var(--gold-ink)]">
                       <GoldIcon name="chat" className="w-4 h-4" />
                       <span>Step 1: Say hi to the bot first</span>
@@ -488,7 +513,7 @@ export function LoginView({
                     value={phoneInput}
                     onChange={(e) => setPhoneInput(e.target.value)}
                     placeholder="e.g. 2348012345678"
-                    className="w-full px-4 py-3 rounded-xl bg-black/70 border border-white/[0.1] text-sm text-[var(--ink)] placeholder:text-[var(--muted)]"
+                    className="w-full px-4 py-3 rounded-xl bg-[var(--panel)]/75 backdrop-blur-sm border border-[var(--line)] text-sm text-[var(--ink)] placeholder:text-[var(--muted)]"
                   />
                 </div>
 
@@ -522,7 +547,7 @@ export function LoginView({
                     value={otpDigits}
                     onChange={(e) => setOtpDigits(e.target.value.replace(/\D/g, '').slice(0, 6))}
                     placeholder="000000"
-                    className="w-full px-4 py-3 rounded-xl bg-black/70 border border-white/[0.1] text-center text-xl font-extrabold tracking-[0.35em] text-[var(--gold-ink)] tabular-nums"
+                    className="w-full px-4 py-3 rounded-xl bg-[var(--panel)]/75 backdrop-blur-sm border border-[var(--line)] text-center text-xl font-extrabold tracking-[0.35em] text-[var(--gold-ink)] tabular-nums"
                   />
                 </div>
 
@@ -577,7 +602,7 @@ export function LoginView({
                     value={regName}
                     onChange={(e) => setRegName(e.target.value)}
                     placeholder="What should the leaderboard call you?"
-                    className="w-full px-4 py-2.5 rounded-xl bg-black/70 border border-white/[0.1] text-sm text-[var(--ink)]"
+                    className="w-full px-4 py-2.5 rounded-xl bg-[var(--panel)]/75 backdrop-blur-sm border border-[var(--line)] text-sm text-[var(--ink)]"
                   />
                 </div>
 
@@ -590,7 +615,7 @@ export function LoginView({
                       id="reg-class"
                       value={regClassId}
                       onChange={(e) => setRegClassId(e.target.value)}
-                      className="w-full px-3 py-2.5 rounded-xl bg-black/70 border border-white/[0.1] text-sm text-[var(--ink)]"
+                      className="w-full px-3 py-2.5 rounded-xl bg-[var(--panel)]/75 backdrop-blur-sm border border-[var(--line)] text-sm text-[var(--ink)]"
                     >
                       {(meta?.classes ?? [{ id: 'warrior', name: 'Warrior', description: '' }]).map(
                         (c) => (
@@ -615,7 +640,7 @@ export function LoginView({
                       id="reg-race"
                       value={regRaceId}
                       onChange={(e) => setRegRaceId(e.target.value)}
-                      className="w-full px-3 py-2.5 rounded-xl bg-black/70 border border-white/[0.1] text-sm text-[var(--ink)]"
+                      className="w-full px-3 py-2.5 rounded-xl bg-[var(--panel)]/75 backdrop-blur-sm border border-[var(--line)] text-sm text-[var(--ink)]"
                     >
                       {(meta?.races ?? [{ id: 'human', name: 'Human', description: '' }]).map(
                         (r) => (
@@ -642,13 +667,6 @@ export function LoginView({
                 </button>
               </form>
             )}
-          </div>
-
-          <div className="pt-4 border-t border-white/[0.06] flex items-center justify-between text-[11px] text-[var(--muted)]">
-            <span>Synced with WhatsApp RPG Bot</span>
-            <span className="truncate max-w-[180px]">
-              {botApiUrl.replace(/^https?:\/\//, '')}
-            </span>
           </div>
         </div>
       </div>

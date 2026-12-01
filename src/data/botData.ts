@@ -153,6 +153,10 @@ export interface LeaderboardEntry {
   display: string;
   rankTitle?: string;
   premium?: boolean;
+  role?: string;
+  isMod?: boolean;
+  isStaff?: boolean;
+  isAdmin?: boolean;
   accent: string;
   avatarUrl?: string | null;
 }
@@ -172,6 +176,7 @@ export interface CharacterDetailInfo {
 export interface PublicPlayerProfile {
   uid: string;
   name: string;
+  handle?: string;
   title?: string;
   bio?: string;
   avatarUrl?: string | null;
@@ -203,6 +208,12 @@ export interface PublicPlayerProfile {
   deepestFloor: number;
   conquered: number;
   premiumActive: boolean;
+  role?: string;
+  isMod?: boolean;
+  isStaff?: boolean;
+  isAdmin?: boolean;
+  guildId?: string | null;
+  badges?: Array<{ id: string; name: string; emoji?: string; image?: string }>;
   isSelf?: boolean;
   registeredAt?: string;
   equippedCharacter?: {
@@ -263,6 +274,178 @@ export interface CosmeticPreset {
   id: string;
   name: string;
   url: string;
+}
+
+export interface GuildTierInfo {
+  id: string;
+  name: string;
+  rank: number;
+  emoji?: string | null;
+  blurb?: string;
+}
+
+export interface GuildNextTierInfo {
+  id: string;
+  name: string;
+  rank: number;
+  treasury: number;
+  toGo: number;
+}
+
+export interface GuildPerks {
+  spoilsPct: number;
+  duelSlots: number;
+  restPct: number;
+}
+
+export interface GuildLeaderSummary {
+  id: string;
+  name: string;
+  level: number;
+}
+
+export interface GuildImages {
+  banner: string | null;
+  pfp: string | null;
+  updatedAt?: number;
+}
+
+export interface GuildSummary {
+  id: string;
+  name: string;
+  emoji?: string;
+  image: string;
+  images: GuildImages;
+  rank: number;
+  power: number;
+  memberCount: number;
+  leader: GuildLeaderSummary | null;
+  tier: GuildTierInfo | null;
+  treasury: number;
+  donations?: number;
+  nextTier: GuildNextTierInfo | null;
+  perks: GuildPerks | null;
+  description?: string;
+  oath?: string;
+  tag?: string;
+  motd?: { text: string; by?: string; at?: number } | null;
+}
+
+export interface GuildRoleInfo {
+  id: string;
+  name: string;
+  emoji?: string;
+  min?: number;
+}
+
+export interface GuildMember {
+  id: string;
+  name: string;
+  level: number;
+  tag?: string;
+  role: GuildRoleInfo;
+  score: number;
+  floors: number;
+  donated: number;
+  avatarUrl: string | null;
+  bannerUrl: string | null;
+  joinedAt?: number;
+}
+
+export interface GuildBoardStep {
+  index: number;
+  kind: string;
+  label: string;
+  done?: boolean;
+  progress?: number;
+  goal?: number;
+}
+
+export interface GuildBoardSlip {
+  id: string;
+  name: string;
+  rank: string;
+  rankLabel: string;
+  minLevel: number;
+  summary: string;
+  rewardLabel: string;
+  sharedElsewhere?: boolean;
+  steps: GuildBoardStep[];
+}
+
+export interface GuildActiveJob {
+  id?: string;
+  name: string;
+  rankLabel?: string;
+  summary?: string;
+  rewardLabel?: string;
+  stepIndex?: number;
+  progress?: number;
+  goal?: number;
+  progressLabel?: string;
+  completed?: boolean;
+  steps: GuildBoardStep[];
+}
+
+export interface GuildBoardData {
+  dayStart?: number;
+  postedCount: number;
+  turninCap: number;
+  gemCap?: number;
+  turninsToday?: number;
+  slips: GuildBoardSlip[];
+  activeJob?: GuildActiveJob | null;
+}
+
+export interface GuildShopItem {
+  id: string;
+  name: string;
+  image: string;
+  description: string;
+  rarity: string;
+  type: string;
+  slot?: string | null;
+  levelReq: number;
+  priceLabel: string;
+  buyPrice?: number;
+  statBonuses: Record<string, number> | null;
+  guildBound?: boolean;
+  colors: [string, string];
+}
+
+export interface GuildShopData {
+  guildId: string;
+  guildName: string;
+  shopBanner: string;
+  items: GuildShopItem[];
+}
+
+export interface GuildDetail extends GuildSummary {
+  members: GuildMember[];
+  board: GuildBoardData | null;
+}
+
+export interface MyGuildMemberInfo {
+  name?: string;
+  level?: number;
+  role?: GuildRoleInfo | null;
+  score?: number;
+  floors?: number;
+  donated?: number;
+  isLeader: boolean;
+  toNextRole: {
+    name?: string;
+    emoji?: string;
+    toGo?: number;
+    label?: string;
+  } | null;
+}
+
+export interface MyGuildResponse {
+  guild: GuildSummary | null;
+  me: MyGuildMemberInfo | null;
+  board: GuildBoardData | null;
+  guilds: GuildSummary[];
 }
 
 export const DEFAULT_BOT_API_URL = 'https://astral-bot-production-afb0.up.railway.app';

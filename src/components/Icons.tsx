@@ -23,6 +23,12 @@ const PATHS: Record<string, string> = {
   music: 'M9 18V5l11-2v13M9 18a3 3 0 1 1-3-3 3 3 0 0 1 3 3zM20 16a3 3 0 1 1-3-3 3 3 0 0 1 3 3z',
   bell: 'M6 17v-6a6 6 0 0 1 12 0v6l2 2H4zM10 21a2 2 0 0 0 4 0',
   sun: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M5 19l1.5-1.5M17.5 6.5L19 5',
+  moon: 'M20 14A8 8 0 0 1 10 4a8 8 0 1 0 10 10z',
+  diamond: 'M12 2l8 10-8 10L4 12z',
+  heart: 'M12 20s-8-5-8-11a4.5 4.5 0 0 1 8-2.5A4.5 4.5 0 0 1 20 9c0 6-8 11-8 11z',
+  flower: 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 9c-2-1-2-5 0-6 2 1 2 5 0 6zM12 15c-2 1-2 5 0 6 2-1 2-5 0-6zM9 12c-1-2-5-2-6 0 1 2 5 2 6 0zM15 12c1 2 5 2 6 0-1-2-5-2-6 0z',
+  hammer: 'M13 5l6 6-2 2-6-6zM12 8l-8 8 4 4 8-8',
+  target: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z',
   globe: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18',
   chev: 'M9 6l6 6-6 6',
   check: 'M5 12.5l4.5 4.5L19 7.5',
@@ -38,7 +44,7 @@ const PATHS: Record<string, string> = {
   search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4.2-4.2',
 };
 
-const FILLED = new Set(['star', 'bolt', 'sparkle', 'crown', 'send']);
+const FILLED = new Set(['star', 'bolt', 'sparkle', 'crown', 'send', 'heart', 'moon', 'diamond']);
 
 export type GoldIconName = keyof typeof PATHS;
 
@@ -71,11 +77,11 @@ export function AstralBrandMark({ className = 'w-10 h-10' }: { className?: strin
     <svg viewBox="0 0 48 48" className={className} aria-hidden="true">
       <defs>
         <linearGradient id="astralLogoGrad" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#F7DE86" />
-          <stop offset="1" stopColor="#B3821C" />
+          <stop offset="0" stopColor="var(--gold1)" />
+          <stop offset="1" stopColor="var(--gold3)" />
         </linearGradient>
       </defs>
-      <circle cx="24" cy="24" r="21" fill="#0E0D0B" stroke="url(#astralLogoGrad)" strokeWidth="2" />
+      <circle cx="24" cy="24" r="21" fill="var(--panel)" stroke="url(#astralLogoGrad)" strokeWidth="2" />
       <path d="M30 12a13 13 0 1 0 0 24 10 10 0 0 1 0-24z" fill="url(#astralLogoGrad)" />
       <ellipse
         cx="24"
@@ -84,7 +90,7 @@ export function AstralBrandMark({ className = 'w-10 h-10' }: { className?: strin
         ry="7"
         transform="rotate(-25 24 24)"
         fill="none"
-        stroke="#F7DE86"
+        stroke="var(--gold1)"
         strokeOpacity="0.7"
         strokeWidth="1.5"
       />
@@ -109,26 +115,26 @@ export function CelestialCardArt({ variant = 0 }: { variant?: number }) {
     >
       <defs>
         <radialGradient id={uid} cx="0.35" cy="0.3" r="0.8">
-          <stop offset="0" stopColor="#FFF1B8" />
-          <stop offset="0.5" stopColor="#DDAE3C" />
-          <stop offset="1" stopColor="#6B4A0E" />
+          <stop offset="0" stopColor="var(--gold1)" />
+          <stop offset="0.5" stopColor="var(--gold2)" />
+          <stop offset="1" stopColor="var(--gold3)" />
         </radialGradient>
         <radialGradient id={`h_${uid}`}>
-          <stop offset="0" stopColor="#F7DE86" stopOpacity="0.32" />
-          <stop offset="1" stopColor="#F7DE86" stopOpacity="0" />
+          <stop offset="0" stopColor="var(--gold1)" stopOpacity="0.32" />
+          <stop offset="1" stopColor="var(--gold1)" stopOpacity="0" />
         </radialGradient>
       </defs>
       <circle cx="272" cy="96" r="115" fill={`url(#h_${uid})`} />
-      <g transform="translate(210 38) scale(0.75)" fill="#F7DE86">
+      <g transform="translate(210 38) scale(0.75)" fill="var(--gold1)">
         <path d={star} />
       </g>
-      <g transform="translate(202 152) scale(0.55)" fill="#F7DE86">
+      <g transform="translate(202 152) scale(0.55)" fill="var(--gold1)">
         <path d={star} />
       </g>
       <polyline
         points="168,148 214,116 254,132 296,86"
         fill="none"
-        stroke="#F7DE86"
+        stroke="var(--gold1)"
         strokeOpacity="0.24"
       />
       <ellipse
@@ -138,7 +144,7 @@ export function CelestialCardArt({ variant = 0 }: { variant?: number }) {
         ry="18"
         transform="rotate(-18 272 98)"
         fill="none"
-        stroke="#F7DE86"
+        stroke="var(--gold1)"
         strokeOpacity="0.48"
         strokeWidth="2.5"
       />
@@ -177,7 +183,7 @@ export function RegressorBackdropSlider({
 
   const maskGradient =
     align === 'right'
-      ? 'radial-gradient(ellipse 96% 96% at 68% 42%, rgba(0,0,0,1) 30%, rgba(0,0,0,0.68) 68%, transparent 98%)'
+      ? 'radial-gradient(ellipse 95% 100% at 66% 40%, rgba(0,0,0,1) 34%, rgba(0,0,0,0.72) 70%, transparent 100%)'
       : 'radial-gradient(ellipse 98% 95% at 62% 38%, rgba(0,0,0,1) 32%, rgba(0,0,0,0.72) 70%, transparent 99%)';
 
   return (
@@ -209,26 +215,86 @@ export function RegressorBackdropSlider({
         })}
       </div>
 
-      {/* Left-to-right text legibility scrim + soft bottom fade into page canvas */}
+      {/* Dark atmospheric text legibility scrim + bottom fade into page canvas */}
       <div
         className="absolute inset-0"
         style={{
           background:
-            'linear-gradient(90deg, color-mix(in srgb, var(--bg) 88%, transparent) 0%, color-mix(in srgb, var(--bg) 52%, transparent) 34%, rgba(0,0,0,0.06) 68%, color-mix(in srgb, var(--bg) 78%, transparent) 100%)',
+            'linear-gradient(90deg, rgba(10, 9, 8, 0.84) 0%, rgba(10, 9, 8, 0.52) 40%, rgba(10, 9, 8, 0.14) 72%, rgba(10, 9, 8, 0.55) 100%)',
         }}
       />
       <div
         className="absolute inset-0"
         style={{
           background:
-            'linear-gradient(180deg, color-mix(in srgb, var(--bg) 28%, transparent) 0%, transparent 22%, transparent 68%, var(--bg) 100%)',
+            'linear-gradient(180deg, rgba(10, 9, 8, 0.48) 0%, transparent 26%, transparent 74%, var(--bg) 100%)',
         }}
       />
       <div
         className="absolute inset-0"
         style={{
           background:
-            'radial-gradient(ellipse 65% 75% at 74% 32%, rgba(221, 174, 60, 0.16), transparent 72%)',
+            'radial-gradient(ellipse 65% 75% at 74% 32%, color-mix(in srgb, var(--gold2) 18%, transparent), transparent 72%)',
+        }}
+      />
+    </div>
+  );
+}
+
+export function ShopHeroBackdrop({ subtle = false }: { subtle?: boolean }) {
+  const frameMask =
+    'linear-gradient(90deg, transparent 0%, rgba(0,0,0,0.22) 18%, rgba(0,0,0,0.86) 44%, rgba(0,0,0,1) 70%, rgba(0,0,0,0.92) 94%, transparent 100%)';
+
+  return (
+    <div
+      className="absolute inset-0 pointer-events-none overflow-hidden select-none"
+      aria-hidden="true"
+    >
+      {/* Right-anchored character slice: excludes baked left typography (x < 56%) */}
+      <div
+        className="absolute inset-y-0 right-0 w-[235px] sm:w-[340px] lg:w-[430px] overflow-hidden"
+        style={{
+          WebkitMaskImage: frameMask,
+          maskImage: frameMask,
+        }}
+      >
+        <img
+          src="/assets/aistudio/WhatsApp_Image_2026-12-01_at_09.10.25_880debab.jpeg"
+          alt=""
+          loading="eager"
+          decoding="async"
+          className={`absolute right-0 top-0 h-full w-[225%] max-w-none object-cover object-[100%_14%] contrast-[1.06] ${
+            subtle ? 'opacity-55 brightness-[0.82]' : 'opacity-90 sm:opacity-95 brightness-[0.9]'
+          }`}
+        />
+      </div>
+
+      {/* Leftward text legibility dissolve into active canvas --bg */}
+      <div
+        className="absolute inset-0"
+        style={{
+          background: subtle
+            ? 'linear-gradient(90deg, var(--bg) 0%, color-mix(in srgb, var(--bg) 94%, transparent) 54%, color-mix(in srgb, var(--bg) 42%, transparent) 82%, color-mix(in srgb, var(--bg) 72%, transparent) 100%)'
+            : 'linear-gradient(90deg, var(--bg) 0%, color-mix(in srgb, var(--bg) 96%, transparent) 44%, color-mix(in srgb, var(--bg) 62%, transparent) 66%, color-mix(in srgb, var(--bg) 12%, transparent) 86%, color-mix(in srgb, var(--bg) 38%, transparent) 100%)',
+        }}
+      />
+
+      {/* Top/Bottom seamless canvas merge into --bg */}
+      <div
+        className="absolute inset-0"
+        style={{
+          background: subtle
+            ? 'linear-gradient(180deg, var(--bg) 0%, transparent 24%, transparent 74%, var(--bg) 100%)'
+            : 'linear-gradient(180deg, rgba(10, 9, 8, 0.32) 0%, transparent 24%, transparent 66%, var(--bg) 100%)',
+        }}
+      />
+
+      {/* Active profile theme accent halo */}
+      <div
+        className="absolute inset-0"
+        style={{
+          background:
+            'radial-gradient(ellipse 52% 82% at 86% 38%, color-mix(in srgb, var(--gold2) 20%, transparent), transparent 72%)',
         }}
       />
     </div>
@@ -242,7 +308,7 @@ export const ELEMENT_META: Record<
   fire: { label: 'Fire', color: '#FF8A3D', dark: '#B83A12', icon: 'flame' },
   water: { label: 'Water', color: '#4FB3FF', dark: '#1B5FB5', icon: 'drop' },
   grass: { label: 'Grass', color: '#6CCB7A', dark: '#2B7A3E', icon: 'leaf' },
-  elec: { label: 'Elec', color: '#FFD84A', dark: '#C99A0A', icon: 'bolt' },
+  elec: { label: 'Elec', color: '#FFD84A', dark: '#9A6E00', icon: 'bolt' },
 };
 
 export function MonsterArt({
@@ -305,6 +371,75 @@ export function PokemonArtwork({
   );
 }
 
+export function GoldSwirlCrest({
+  variant = 'gold',
+  className = '',
+}: {
+  variant?: 'gold' | 'violet' | 'ember' | 'silver';
+  className?: string;
+}) {
+  const uid = React.useId().replace(/:/g, '');
+  const strokeA =
+    variant === 'violet'
+      ? '#B084FF'
+      : variant === 'ember'
+        ? '#FF8A3D'
+        : variant === 'silver'
+          ? '#E5E8F0'
+          : 'var(--gold1)';
+  const strokeB =
+    variant === 'violet'
+      ? '#5B2BD6'
+      : variant === 'ember'
+        ? '#C1121F'
+        : variant === 'silver'
+          ? '#6F6A5F'
+          : 'var(--gold3)';
+
+  return (
+    <svg
+      className={`pointer-events-none select-none ${className}`}
+      viewBox="0 0 360 240"
+      fill="none"
+      strokeLinecap="round"
+      aria-hidden="true"
+    >
+      <defs>
+        <linearGradient id={`gsw_${uid}`} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor={strokeA} />
+          <stop offset="1" stopColor={strokeB} stopOpacity="0.08" />
+        </linearGradient>
+      </defs>
+      <path
+        d="M170-20C275 38 115 95 220 155S295 225 260 275"
+        stroke={`url(#gsw_${uid})`}
+        strokeWidth="30"
+        opacity="0.34"
+      />
+      <path
+        d="M235-25C335 30 190 95 295 155"
+        stroke={`url(#gsw_${uid})`}
+        strokeWidth="16"
+        opacity="0.24"
+      />
+      <path
+        d="M95 18l88 82-88 82"
+        stroke={`url(#gsw_${uid})`}
+        strokeWidth="18"
+        opacity="0.14"
+      />
+      <g fill={strokeA} opacity="0.65">
+        <circle cx="52" cy="42" r="1.8" />
+        <circle cx="122" cy="24" r="1.2" fill="#fff" />
+        <circle cx="192" cy="64" r="1.5" />
+        <circle cx="288" cy="186" r="1.8" />
+        <path d="M168 32l2.4 6.6 6.6 2.4-6.6 2.4-2.4 6.6-2.4-6.6-6.6-2.4 6.6-2.4z" />
+        <path d="M78 164l1.6 4.4 4.4 1.6-4.4 1.6-1.6 4.4-1.6-4.4-4.4-1.6 4.4-1.6z" opacity="0.7" />
+      </g>
+    </svg>
+  );
+}
+
 function getTypeFallbackIcon(typeOrShelf: string): GoldIconName {
   const k = typeOrShelf.toLowerCase();
   if (k.includes('weapon')) return 'swords';
@@ -318,18 +453,69 @@ function getTypeFallbackIcon(typeOrShelf: string): GoldIconName {
 export function ShopItemArtwork({
   item,
   className = 'w-16 h-16',
+  bare = false,
+  eager = false,
 }: {
   item: Pick<ShopEntry, 'id' | 'name' | 'type' | 'image' | 'colors'> & { shelfKey?: string };
   className?: string;
+  bare?: boolean;
+  eager?: boolean;
 }) {
+  const imgRef = React.useRef<HTMLImageElement | null>(null);
   const [loaded, setLoaded] = React.useState(false);
   const [failed, setFailed] = React.useState(false);
   const icon = getTypeFallbackIcon(item.type || item.shelfKey || '');
 
-  React.useEffect(() => {
-    setLoaded(false);
+  React.useLayoutEffect(() => {
     setFailed(false);
+    const el = imgRef.current;
+    if (el && el.complete && el.naturalWidth > 0) {
+      setLoaded(true);
+    } else {
+      setLoaded(false);
+    }
   }, [item.image]);
+
+  const showFallbackIcon = !item.image || failed;
+
+  if (bare) {
+    return (
+      <span className={`relative flex items-center justify-center shrink-0 select-none overflow-hidden rounded-full ${className}`}>
+        <span
+          className="absolute inset-0 rounded-full pointer-events-none blur-md opacity-60"
+          style={{
+            background: `radial-gradient(circle, ${item.colors[0]}80 0%, transparent 70%)`,
+          }}
+        />
+        {showFallbackIcon && (
+          <GoldIcon name={icon} className="relative w-1/2 h-1/2 text-[var(--gold1)] opacity-80" />
+        )}
+        {item.image && !failed && (
+          <img
+            ref={imgRef}
+            src={item.image}
+            alt={item.name}
+            referrerPolicy="no-referrer"
+            loading={eager ? 'eager' : 'lazy'}
+            decoding="async"
+            onLoad={(e) => {
+              if (e.currentTarget.naturalWidth > 0) setLoaded(true);
+            }}
+            onError={() => setFailed(true)}
+            style={{
+              WebkitMaskImage:
+                'radial-gradient(circle at 50% 48%, #000 44%, rgba(0,0,0,0.68) 64%, transparent 88%)',
+              maskImage:
+                'radial-gradient(circle at 50% 48%, #000 44%, rgba(0,0,0,0.68) 64%, transparent 88%)',
+            }}
+            className={`relative w-full h-full object-contain scale-[1.14] drop-shadow-[0_10px_22px_rgba(0,0,0,0.85)] transition-opacity duration-200 ${
+              loaded ? 'opacity-100' : 'opacity-0'
+            }`}
+          />
+        )}
+      </span>
+    );
+  }
 
   return (
     <span
@@ -338,13 +524,21 @@ export function ShopItemArtwork({
         background: `radial-gradient(circle at 35% 25%, ${item.colors[0]}55, ${item.colors[1]}ee 88%)`,
       }}
     >
-      {(!loaded || failed) && <GoldIcon name={icon} className="w-1/2 h-1/2 opacity-70" />}
+      {showFallbackIcon && <GoldIcon name={icon} className="w-1/2 h-1/2 opacity-75" />}
+      {!showFallbackIcon && !loaded && (
+        <span
+          className="absolute inset-2 rounded-xl animate-pulse opacity-35"
+          style={{ background: `radial-gradient(circle, ${item.colors[0]}88, transparent 75%)` }}
+        />
+      )}
       {item.image && !failed && (
         <img
+          ref={imgRef}
           src={item.image}
           alt={item.name}
           referrerPolicy="no-referrer"
-          loading="lazy"
+          loading={eager ? 'eager' : 'lazy'}
+          decoding="async"
           onLoad={(e) => {
             if (e.currentTarget.naturalWidth > 0) setLoaded(true);
           }}
@@ -425,6 +619,102 @@ export function PlayerAvatarImg({
       alt={name}
       referrerPolicy="no-referrer"
       onError={() => setFailed(true)}
+      className={`object-cover select-none ${className}`}
+    />
+  );
+}
+
+export function GuildBannerImg({
+  src,
+  fallbackSrc,
+  alt,
+  emoji,
+  className = 'w-full h-full',
+}: {
+  src?: string | null;
+  fallbackSrc?: string | null;
+  alt: string;
+  emoji?: string;
+  className?: string;
+}) {
+  const candidates = React.useMemo(
+    () => [src, fallbackSrc].filter((u): u is string => Boolean(u && u.trim())),
+    [src, fallbackSrc]
+  );
+  const [idx, setIdx] = React.useState(0);
+
+  React.useEffect(() => {
+    setIdx(0);
+  }, [src, fallbackSrc]);
+
+  const activeSrc = candidates[idx];
+  if (!activeSrc) {
+    return (
+      <div
+        className={`flex flex-col items-center justify-center bg-[#0e0d0b] text-[#F7DE86] select-none ${className}`}
+        style={{
+          background:
+            'radial-gradient(circle at 50% 35%, rgba(221, 174, 60, 0.22), #0e0d0b 75%)',
+        }}
+      >
+        {emoji ? (
+          <span className="text-3xl leading-none">{emoji}</span>
+        ) : (
+          <GoldIcon name="castle" className="w-9 h-9 opacity-80" />
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <img
+      src={activeSrc}
+      alt={alt}
+      referrerPolicy="no-referrer"
+      onError={() => setIdx((prev) => prev + 1)}
+      className={`object-cover select-none ${className}`}
+    />
+  );
+}
+
+export function GuildAvatarImg({
+  pfpUrl,
+  bannerUrl,
+  emoji,
+  name,
+  className = 'w-full h-full',
+}: {
+  pfpUrl?: string | null;
+  bannerUrl?: string | null;
+  emoji?: string;
+  name: string;
+  className?: string;
+}) {
+  const candidates = React.useMemo(
+    () => [pfpUrl, bannerUrl].filter((u): u is string => Boolean(u && u.trim())),
+    [pfpUrl, bannerUrl]
+  );
+  const [idx, setIdx] = React.useState(0);
+
+  React.useEffect(() => {
+    setIdx(0);
+  }, [pfpUrl, bannerUrl]);
+
+  const activeSrc = candidates[idx];
+  if (!activeSrc) {
+    return (
+      <span className="select-none font-extrabold flex items-center justify-center w-full h-full text-sm">
+        {emoji || (name || 'G').trim().charAt(0).toUpperCase()}
+      </span>
+    );
+  }
+
+  return (
+    <img
+      src={activeSrc}
+      alt={name}
+      referrerPolicy="no-referrer"
+      onError={() => setIdx((prev) => prev + 1)}
       className={`object-cover select-none ${className}`}
     />
   );
