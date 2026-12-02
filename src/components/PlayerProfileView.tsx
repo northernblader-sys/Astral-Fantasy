@@ -6,7 +6,17 @@ import {
   resolvePlayerAccessTier,
   type PlayerCosmetics,
 } from '../data/goldStylePack';
+import {
+  canBlockPlayer,
+} from '../engine/gameRules';
+import {
+  blockPlayerInFirestore,
+  lookupChatProfileByAstralUid,
+  unblockPlayerInFirestore,
+  type BlockedUserEntry,
+} from '../services/chatService';
 import { fetchBotPublicPlayer, type LookupAccountResult } from '../services/botApi';
+import { FadeUp } from './FadeUp';
 import { GoldProfileCard } from './GoldElements';
 import { CharacterPortraitImg, GoldIcon, PlayerAvatarImg } from './Icons';
 
@@ -15,8 +25,12 @@ interface PlayerProfileViewProps {
   playerUid: string | null;
   lookupFallback?: LookupAccountResult | null;
   playerStyles?: Record<string, PlayerCosmetics>;
+  myFirebaseUid?: string | null;
+  blockedUsers?: BlockedUserEntry[];
   onBack: () => void;
   onOpenCharacter?: (characterId: string) => void;
+  onMessagePlayer?: (uid: string, name: string) => void;
+  onToast?: (msg: string) => void;
 }
 
 const BOARD_LABELS: Record<string, string> = {
@@ -33,16 +47,27 @@ export function PlayerProfileView({
   playerUid,
   lookupFallback,
   playerStyles,
+  myFirebaseUid,
+  blockedUsers = [],
   onBack,
   onOpenCharacter,
+  onMessagePlayer,
+  onToast,
 }: PlayerProfileViewProps) {
   const [profile, setProfile] = useState<PublicPlayerProfile | null>(null);
   const [loading, setLoading] = useState(Boolean(playerUid));
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [chatMeta, setChatMeta] = useState<{
+    firebaseUid: string;
+    allowPrivateDms: boolean;
+    isProtectedStaff: boolean;
+  } | null>(null);
+  const [blockingBusy, setBlockingBusy] = useState(false);
 
   useEffect(() => {
     if (!playerUid) {
       setProfile(null);
+      setChatMeta(null);
       setLoading(false);
       setErrorMsg(null);
       return;
@@ -51,6 +76,7 @@ export function PlayerProfileView({
     let active = true;
     setLoading(true);
     setErrorMsg(null);
+    setChatMeta(null);
     fetchBotPublicPlayer(botApiUrl, playerUid)
       .then((res) => {
         if (!active) return;
@@ -63,6 +89,15 @@ export function PlayerProfileView({
       .finally(() => {
         if (active) setLoading(false);
       });
+
+    void lookupChatProfileByAstralUid(playerUid).then((meta) => {
+      if (!active || !meta) return;
+      setChatMeta({
+        firebaseUid: meta.firebaseUid,
+        allowPrivateDms: meta.allowPrivateDms,
+        isProtectedStaff: meta.isProtectedStaff,
+      });
+    });
 
     return () => {
       active = false;
@@ -216,14 +251,113 @@ export function PlayerProfileView({
             hasSavedCosmetics={Boolean(playerStyles?.[profile.uid])}
             badges={profile.badges}
             headerSlot={
-              <div className="flex items-center justify-between gap-2">
-                {backBtn(true)}
-                {profile.isSelf && (
-                  <span className="px-2.5 py-1 rounded-full bg-black/60 backdrop-blur-sm border border-white/10 text-[11px] font-bold text-white">
+              profile.isSelf ? (
+                <div className="flex justify-end">
+                  <span className="px-2.5 py-1 rounded-lg bg-black/60 backdrop-blur-sm border border-white/10 text-[11px] font-bold text-white">
                     You
                   </span>
-                )}
-              </div>
+                </div>
+              ) : undefined
+            }
+            actions={
+              !profile.isSelf && (onMessagePlayer || myFirebaseUid) ? (() => {
+                const matchedBlock = blockedUsers.find(
+                  (b) =>
+                    (profile.uid && b.astralUid === profile.uid) ||
+                    (chatMeta?.firebaseUid && b.uid === chatMeta.firebaseUid)
+                );
+                const blockEligibility = canBlockPlayer({
+                  uid: chatMeta?.firebaseUid,
+                  selfUid: myFirebaseUid,
+                  name: profile.name,
+                  role: profile.role,
+                  isOwner: profileAccess?.isOwner,
+                  isMod: profile.isMod || profileAccess?.isMod,
+                  isStaff: profile.isStaff,
+                  isAdmin: profile.isAdmin,
+                  isProtectedStaff: chatMeta?.isProtectedStaff,
+                });
+                const dmsDisabled = chatMeta && !chatMeta.allowPrivateDms;
+
+                const handleToggleBlock = async () => {
+                  if (!myFirebaseUid) {
+                    onToast?.('Connect Cloud Chat in Chats first to manage blocked players.');
+                    return;
+                  }
+                  if (blockingBusy) return;
+                  setBlockingBusy(true);
+                  try {
+                    if (matchedBlock) {
+                      await unblockPlayerInFirestore(myFirebaseUid, matchedBlock.uid);
+                      onToast?.(`Unblocked ${profile.name}.`);
+                    } else {
+                      await blockPlayerInFirestore(myFirebaseUid, {
+                        firebaseUid: chatMeta?.firebaseUid,
+                        astralUid: profile.uid,
+                        displayName: profile.name,
+                        role: profile.role,
+                        isOwner: profileAccess?.isOwner,
+                        isMod: profile.isMod || profileAccess?.isMod,
+                        isStaff: profile.isStaff,
+                        isAdmin: profile.isAdmin,
+                        isProtectedStaff: chatMeta?.isProtectedStaff,
+                      });
+                      onToast?.(`Blocked ${profile.name}.`);
+                    }
+                  } catch (err) {
+                    onToast?.(err instanceof Error ? err.message : 'Unable to update block status.');
+                  } finally {
+                    setBlockingBusy(false);
+                  }
+                };
+
+                return (
+                  <div className="w-full rounded-2xl bg-white/[0.04] backdrop-blur-md border border-white/[0.1] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-[11px] font-bold uppercase tracking-[0.14em] text-white/60">
+                        Hunter Comms
+                      </div>
+                      <p className="text-xs text-white/75 mt-0.5">
+                        {matchedBlock
+                          ? 'You have blocked direct messages from this hunter.'
+                          : dmsDisabled
+                            ? 'This hunter has Private DMs turned off.'
+                            : 'Open a direct thread without crowding their banner.'}
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-2.5 flex-wrap">
+                      {onMessagePlayer && profile.uid && (
+                        <button
+                          type="button"
+                          disabled={Boolean(matchedBlock || dmsDisabled)}
+                          onClick={() => onMessagePlayer(profile.uid, profile.name)}
+                          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#0b0b10]/90 hover:bg-[#14141d] disabled:opacity-45 disabled:cursor-not-allowed backdrop-blur-md border border-[var(--gold2)]/45 hover:border-[var(--gold1)]/70 text-xs font-extrabold text-[var(--gold1)] shadow-[0_6px_20px_rgba(0,0,0,0.45)] transition-all cursor-pointer"
+                        >
+                          <GoldIcon name="chat" className="w-3.5 h-3.5" />
+                          {dmsDisabled ? 'DMs Closed' : matchedBlock ? 'Blocked' : 'Direct Message'}
+                        </button>
+                      )}
+
+                      {myFirebaseUid && blockEligibility.allowed && (chatMeta?.firebaseUid || matchedBlock) && (
+                        <button
+                          type="button"
+                          disabled={blockingBusy}
+                          onClick={() => void handleToggleBlock()}
+                          className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer disabled:opacity-50 ${
+                            matchedBlock
+                              ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-300 hover:bg-emerald-500/25'
+                              : 'bg-white/[0.04] border-white/15 text-white/75 hover:border-rose-400/45 hover:text-rose-300'
+                          }`}
+                        >
+                          <GoldIcon name="shield" className="w-3.5 h-3.5" />
+                          {blockingBusy ? 'Updating...' : matchedBlock ? 'Unblock' : 'Block'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })() : undefined
             }
             stats={[
               { label: profile.fameTitle || 'Fame', value: profile.fameDisplay || profile.fame.toLocaleString('en-US') },
@@ -232,7 +366,7 @@ export function PlayerProfileView({
             ]}
           />
 
-          <div className="max-w-6xl mx-auto px-4 sm:px-6 space-y-5">
+          <FadeUp index={1} className="max-w-6xl mx-auto px-4 sm:px-6 space-y-5">
             {/* XP + Base Stats */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
               <div className="rounded-2xl bg-[var(--card)]/70 border border-[var(--border-soft)] p-4 space-y-3 tabular-nums">
@@ -347,7 +481,7 @@ export function PlayerProfileView({
               </div>
             </section>
           )}
-          </div>
+          </FadeUp>
         </div>
       ) : null}
     </div>

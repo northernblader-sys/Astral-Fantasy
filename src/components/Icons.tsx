@@ -74,28 +74,14 @@ export function GoldIcon({
 
 export function AstralBrandMark({ className = 'w-10 h-10' }: { className?: string }) {
   return (
-    <svg viewBox="0 0 48 48" className={className} aria-hidden="true">
-      <defs>
-        <linearGradient id="astralLogoGrad" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="var(--gold1)" />
-          <stop offset="1" stopColor="var(--gold3)" />
-        </linearGradient>
-      </defs>
-      <circle cx="24" cy="24" r="21" fill="var(--panel)" stroke="url(#astralLogoGrad)" strokeWidth="2" />
-      <path d="M30 12a13 13 0 1 0 0 24 10 10 0 0 1 0-24z" fill="url(#astralLogoGrad)" />
-      <ellipse
-        cx="24"
-        cy="24"
-        rx="20"
-        ry="7"
-        transform="rotate(-25 24 24)"
-        fill="none"
-        stroke="var(--gold1)"
-        strokeOpacity="0.7"
-        strokeWidth="1.5"
-      />
-      <path d="M35 14l1.2 3.3 3.3 1.2-3.3 1.2L35 23l-1.2-3.3-3.3-1.2 3.3-1.2z" fill="#fff" />
-    </svg>
+    <img
+      src="/assets/aistudio/half-sun-painted_3c7aa53a.png"
+      alt="Astral Fantasy logo"
+      loading="eager"
+      decoding="async"
+      draggable={false}
+      className={`${className} object-contain shrink-0 select-none`}
+    />
   );
 }
 
@@ -207,27 +193,27 @@ export function RegressorBackdropSlider({
               alt=""
               loading="eager"
               decoding="async"
-              className={`absolute inset-0 w-full h-full object-cover ${slide.pos} brightness-[0.84] sm:brightness-[0.88] contrast-[1.06] saturate-[0.94] transition-opacity duration-1000 ease-in-out ${
-                isActive ? 'opacity-80 sm:opacity-90' : 'opacity-0'
+              className={`absolute inset-0 w-full h-full object-cover ${slide.pos} brightness-[0.94] sm:brightness-[0.98] contrast-[1.06] saturate-[0.96] transition-opacity duration-1000 ease-in-out ${
+                isActive ? 'opacity-90 sm:opacity-95' : 'opacity-0'
               }`}
             />
           );
         })}
       </div>
 
-      {/* Dark atmospheric text legibility scrim + bottom fade into page canvas */}
+      {/* Subtle atmospheric text legibility scrim + bottom fade into page canvas */}
       <div
         className="absolute inset-0"
         style={{
           background:
-            'linear-gradient(90deg, rgba(10, 9, 8, 0.84) 0%, rgba(10, 9, 8, 0.52) 40%, rgba(10, 9, 8, 0.14) 72%, rgba(10, 9, 8, 0.55) 100%)',
+            'linear-gradient(90deg, rgba(10, 9, 8, 0.72) 0%, rgba(10, 9, 8, 0.36) 36%, rgba(10, 9, 8, 0.06) 68%, rgba(10, 9, 8, 0.28) 100%)',
         }}
       />
       <div
         className="absolute inset-0"
         style={{
           background:
-            'linear-gradient(180deg, rgba(10, 9, 8, 0.48) 0%, transparent 26%, transparent 74%, var(--bg) 100%)',
+            'linear-gradient(180deg, rgba(10, 9, 8, 0.24) 0%, transparent 24%, rgba(10, 9, 8, 0.22) 64%, var(--bg) 100%)',
         }}
       />
       <div
@@ -243,7 +229,7 @@ export function RegressorBackdropSlider({
 
 export function ShopHeroBackdrop({ subtle = false }: { subtle?: boolean }) {
   const frameMask =
-    'linear-gradient(90deg, transparent 0%, rgba(0,0,0,0.22) 18%, rgba(0,0,0,0.86) 44%, rgba(0,0,0,1) 70%, rgba(0,0,0,0.92) 94%, transparent 100%)';
+    'linear-gradient(90deg, transparent 0%, rgba(0,0,0,0.34) 14%, rgba(0,0,0,0.92) 38%, rgba(0,0,0,1) 68%, rgba(0,0,0,0.95) 95%, transparent 100%)';
 
   return (
     <div
@@ -252,7 +238,7 @@ export function ShopHeroBackdrop({ subtle = false }: { subtle?: boolean }) {
     >
       {/* Right-anchored character slice: excludes baked left typography (x < 56%) */}
       <div
-        className="absolute inset-y-0 right-0 w-[235px] sm:w-[340px] lg:w-[430px] overflow-hidden"
+        className="absolute inset-y-0 right-0 w-[285px] sm:w-[420px] lg:w-[520px] overflow-hidden"
         style={{
           WebkitMaskImage: frameMask,
           maskImage: frameMask,
@@ -264,18 +250,18 @@ export function ShopHeroBackdrop({ subtle = false }: { subtle?: boolean }) {
           loading="eager"
           decoding="async"
           className={`absolute right-0 top-0 h-full w-[225%] max-w-none object-cover object-[100%_14%] contrast-[1.06] ${
-            subtle ? 'opacity-55 brightness-[0.82]' : 'opacity-90 sm:opacity-95 brightness-[0.9]'
+            subtle ? 'opacity-65 brightness-[0.88]' : 'opacity-95 brightness-[0.98]'
           }`}
         />
       </div>
 
-      {/* Leftward text legibility dissolve into active canvas --bg */}
+      {/* Leftward text legibility dissolve without darkening the right showcase */}
       <div
         className="absolute inset-0"
         style={{
           background: subtle
-            ? 'linear-gradient(90deg, var(--bg) 0%, color-mix(in srgb, var(--bg) 94%, transparent) 54%, color-mix(in srgb, var(--bg) 42%, transparent) 82%, color-mix(in srgb, var(--bg) 72%, transparent) 100%)'
-            : 'linear-gradient(90deg, var(--bg) 0%, color-mix(in srgb, var(--bg) 96%, transparent) 44%, color-mix(in srgb, var(--bg) 62%, transparent) 66%, color-mix(in srgb, var(--bg) 12%, transparent) 86%, color-mix(in srgb, var(--bg) 38%, transparent) 100%)',
+            ? 'linear-gradient(90deg, var(--bg) 0%, color-mix(in srgb, var(--bg) 88%, transparent) 46%, color-mix(in srgb, var(--bg) 32%, transparent) 78%, color-mix(in srgb, var(--bg) 52%, transparent) 100%)'
+            : 'linear-gradient(90deg, var(--bg) 0%, color-mix(in srgb, var(--bg) 86%, transparent) 28%, color-mix(in srgb, var(--bg) 34%, transparent) 52%, transparent 74%, color-mix(in srgb, var(--bg) 18%, transparent) 100%)',
         }}
       />
 
@@ -285,7 +271,7 @@ export function ShopHeroBackdrop({ subtle = false }: { subtle?: boolean }) {
         style={{
           background: subtle
             ? 'linear-gradient(180deg, var(--bg) 0%, transparent 24%, transparent 74%, var(--bg) 100%)'
-            : 'linear-gradient(180deg, rgba(10, 9, 8, 0.32) 0%, transparent 24%, transparent 66%, var(--bg) 100%)',
+            : 'linear-gradient(180deg, rgba(10, 9, 8, 0.14) 0%, transparent 20%, transparent 72%, var(--bg) 100%)',
         }}
       />
 
@@ -294,7 +280,7 @@ export function ShopHeroBackdrop({ subtle = false }: { subtle?: boolean }) {
         className="absolute inset-0"
         style={{
           background:
-            'radial-gradient(ellipse 52% 82% at 86% 38%, color-mix(in srgb, var(--gold2) 20%, transparent), transparent 72%)',
+            'radial-gradient(ellipse 52% 82% at 84% 38%, color-mix(in srgb, var(--gold2) 18%, transparent), transparent 72%)',
         }}
       />
     </div>
@@ -354,6 +340,10 @@ export function PokemonArtwork({
   const resolvedDex = dexId ?? monster?.dexId ?? 25;
   const resolvedName = name ?? monster?.name ?? `Pokemon #${resolvedDex}`;
   const src = `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork/${resolvedDex}.png`;
+
+  React.useEffect(() => {
+    setFailed(false);
+  }, [resolvedDex]);
 
   if (failed && monster) {
     return <MonsterArt monster={monster} className={className} />;
@@ -651,10 +641,10 @@ export function GuildBannerImg({
   if (!activeSrc) {
     return (
       <div
-        className={`flex flex-col items-center justify-center bg-[#0e0d0b] text-[#F7DE86] select-none ${className}`}
+        className={`flex flex-col items-center justify-center bg-[var(--panel)] text-[var(--gold1)] select-none ${className}`}
         style={{
           background:
-            'radial-gradient(circle at 50% 35%, rgba(221, 174, 60, 0.22), #0e0d0b 75%)',
+            'radial-gradient(circle at 50% 35%, color-mix(in srgb, var(--gold2) 22%, transparent), var(--panel) 75%)',
         }}
       >
         {emoji ? (

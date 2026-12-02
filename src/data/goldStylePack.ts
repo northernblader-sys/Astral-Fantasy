@@ -791,8 +791,12 @@ export function resolveActiveAppTheme(
   uid: string | undefined | null,
   storedMap: Record<string, PlayerCosmetics> | undefined,
   previewTheme?: ProfileThemeId | null,
-  isOwner?: boolean
+  isOwner?: boolean,
+  allowGuestPreview = false
 ): ProfileThemeId {
+  if (allowGuestPreview && previewTheme && VALID_THEME_IDS.has(previewTheme)) {
+    return previewTheme;
+  }
   if (!signedIn || (!premiumActive && !isOwner)) return 'gold';
   if (previewTheme && VALID_THEME_IDS.has(previewTheme)) {
     return previewTheme;

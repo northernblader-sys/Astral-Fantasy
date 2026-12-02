@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import type { GemPackage, PremiumPlan } from '../data/botData';
 import { PROFILE_THEMES, type ProfileThemeId } from '../data/goldStylePack';
 import type { PlayerState } from '../engine/gameRules';
+import { FadeUp } from './FadeUp';
 import { StyledPlayerName } from './GoldElements';
-import { GoldIcon, GoldSwirlCrest } from './Icons';
+import { GoldIcon } from './Icons';
 
 interface PremiumViewProps {
   state: PlayerState;
@@ -12,6 +13,7 @@ interface PremiumViewProps {
   onBack: () => void;
   onOpenLogin: () => void;
   onOpenStyleStudio: () => void;
+  onPreviewThemeChange?: (theme: ProfileThemeId | null) => void;
   onToast: (msg: string) => void;
 }
 
@@ -43,12 +45,19 @@ export function PremiumView({
   onBack,
   onOpenLogin,
   onOpenStyleStudio,
+  onPreviewThemeChange,
   onToast,
 }: PremiumViewProps) {
   const [selectedCmd, setSelectedCmd] = useState<string | null>(null);
   const [previewThemeId, setPreviewThemeId] = useState<ProfileThemeId>('crimson');
   const activePreviewTheme =
     PROFILE_THEMES.find((t) => t.id === previewThemeId) ?? PROFILE_THEMES[0];
+
+  useEffect(() => {
+    return () => {
+      onPreviewThemeChange?.(null);
+    };
+  }, [onPreviewThemeChange]);
 
   const handleCopyCommand = async (cmd: string, label: string) => {
     setSelectedCmd(cmd);
@@ -86,76 +95,79 @@ export function PremiumView({
         </defs>
       </svg>
 
-      {/* Engraved Full-Bleed Sovereign Hero */}
+      {/* Structured Full-Bleed Sovereign Hero */}
       <section
         aria-label="Astral Sovereign Pass"
-        className="relative w-full overflow-hidden pt-5 sm:pt-7 pb-6 sm:pb-8"
+        className="relative w-full overflow-hidden pt-10 sm:pt-14 pb-7 sm:pb-9 min-h-[260px] sm:min-h-[325px] flex items-end border-b border-white/[0.07]"
       >
         <div
-          className="absolute inset-0 pointer-events-none"
-          style={{
-            background:
-              'radial-gradient(ellipse 68% 95% at 78% 36%, color-mix(in srgb, var(--gold2) 22%, transparent), transparent 72%), linear-gradient(180deg, rgba(10,9,8,0.22) 0%, transparent 45%, var(--bg) 100%)',
-          }}
+          className="absolute inset-0 pointer-events-none overflow-hidden select-none"
           aria-hidden="true"
-        />
-        <GoldSwirlCrest
-          variant="gold"
-          className="absolute right-0 top-1/2 -translate-y-1/2 w-[340px] sm:w-[440px] h-auto opacity-60"
-        />
+        >
+          <div
+            className="absolute inset-y-0 right-0 w-[88%] sm:w-[56%] lg:w-[52%] overflow-hidden"
+            style={{
+              WebkitMaskImage:
+                'linear-gradient(90deg, transparent 0%, rgba(0,0,0,0.25) 18%, rgba(0,0,0,0.85) 44%, #000 72%, rgba(0,0,0,0.88) 92%, transparent 100%)',
+              maskImage:
+                'linear-gradient(90deg, transparent 0%, rgba(0,0,0,0.25) 18%, rgba(0,0,0,0.85) 44%, #000 72%, rgba(0,0,0,0.88) 92%, transparent 100%)',
+            }}
+          >
+            <img
+              src="/assets/aistudio/__vivian_65b02315.jpeg"
+              alt=""
+              loading="eager"
+              decoding="async"
+              className="w-full h-full object-cover object-[50%_38%] brightness-[0.82] contrast-[1.06] saturate-[0.94]"
+            />
+          </div>
+          <div
+            className="absolute inset-0"
+            style={{
+              background:
+                'linear-gradient(90deg, var(--bg) 0%, var(--bg) 42%, color-mix(in srgb, var(--bg) 88%, transparent) 54%, color-mix(in srgb, var(--bg) 38%, transparent) 68%, transparent 86%)',
+            }}
+          />
+          <div
+            className="absolute inset-0 bg-gradient-to-t from-[var(--bg)] via-[var(--bg)]/60 sm:via-[var(--bg)]/20 to-black/50"
+          />
+          <div
+            className="absolute inset-0"
+            style={{
+              background:
+                'radial-gradient(ellipse 52% 82% at 80% 42%, color-mix(in srgb, var(--gold2) 16%, transparent), transparent 72%)',
+            }}
+          />
+        </div>
 
-        <div className="relative z-10 max-w-6xl mx-auto px-4 sm:px-6 flex flex-wrap items-end justify-between gap-4">
-          <div className="flex items-center gap-3">
+        <div className="relative z-10 w-full max-w-6xl mx-auto px-4 sm:px-6 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+          <FadeUp immediate index={0} className="max-w-lg">
+            <span className="text-[11px] font-bold uppercase tracking-[0.14em] text-[var(--gold1)] inline-flex items-center gap-1.5 drop-shadow-[0_1px_6px_rgba(0,0,0,0.85)]">
+              <GoldIcon name="crown" className="w-3.5 h-3.5" />
+              Astral Sovereign Pass
+            </span>
+            <h1 className="text-3xl sm:text-5xl font-extrabold tracking-tight text-white mt-0.5 drop-shadow-[0_2px_16px_rgba(0,0,0,0.92)]">
+              Premium Plans &amp; Gems
+            </h1>
+            <p className="text-xs sm:text-sm text-white/85 mt-1 drop-shadow-[0_1px_10px_rgba(0,0,0,0.85)]">
+              Unlock custom name styles, app themes, shapes &amp; Sovereign multipliers
+            </p>
+          </FadeUp>
+
+          <FadeUp immediate index={1} className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={onBack}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-black/55 hover:bg-black/75 backdrop-blur-md border border-white/15 text-xs font-bold text-white cursor-pointer transition-colors shrink-0"
+              onClick={onOpenStyleStudio}
+              className="btn-gold px-4 py-2 text-xs cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap"
             >
-              <GoldIcon name="back" className="w-4 h-4 text-[var(--gold1)]" />
-              Back
+              <GoldIcon name="sparkle" className="w-3.5 h-3.5" />
+              {state.signedIn && state.premiumActive ? 'Open Style Studio' : 'Try Style Studio'}
             </button>
-            <div>
-              <span className="text-[11px] font-bold uppercase tracking-[0.14em] text-[var(--gold-ink)] inline-flex items-center gap-1.5">
-                <GoldIcon name="crown" className="w-3.5 h-3.5" />
-                Astral Sovereign Pass
-              </span>
-              <h1 className="text-2xl sm:text-4xl font-extrabold tracking-tight mt-0.5">
-                Premium Plans &amp; Gems
-              </h1>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2.5 flex-wrap">
-            {state.signedIn ? (
-              state.premiumActive ? (
-                <button
-                  type="button"
-                  onClick={onOpenStyleStudio}
-                  className="btn-gold px-4 py-2 text-xs cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap"
-                >
-                  <GoldIcon name="sparkle" className="w-3.5 h-3.5" />
-                  Open Style Studio
-                </button>
-              ) : (
-                <span className="gold-tc sm">
-                  <span className="tc-dot" aria-hidden="true" />
-                  <span>Free Tier · {state.gems.toLocaleString('en-US')} Gems</span>
-                </span>
-              )
-            ) : (
-              <button
-                type="button"
-                onClick={onOpenLogin}
-                className="btn-outline-gold px-4 py-2 text-xs cursor-pointer whitespace-nowrap"
-              >
-                Sign in to sync status
-              </button>
-            )}
-          </div>
+          </FadeUp>
         </div>
       </section>
 
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 space-y-8">
+      <FadeUp index={1} className="max-w-6xl mx-auto px-4 sm:px-6 space-y-8">
       {/* Gold UI Pack 3-Tier Pricing Cards */}
       <section aria-labelledby="pricing-cards-heading" className="space-y-4">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -343,15 +355,13 @@ export function PremiumView({
               Preview how your Premium profile theme recolors cards, nameplates, and controls across Astral Fantasy.
             </p>
           </div>
-          {state.signedIn && state.premiumActive ? (
-            <button
-              type="button"
-              onClick={onOpenStyleStudio}
-              className="btn-outline-gold px-3.5 py-1.5 text-xs cursor-pointer whitespace-nowrap"
-            >
-              Apply in Style Studio →
-            </button>
-          ) : null}
+          <button
+            type="button"
+            onClick={onOpenStyleStudio}
+            className="btn-outline-gold px-3.5 py-1.5 text-xs cursor-pointer whitespace-nowrap"
+          >
+            {state.signedIn && state.premiumActive ? 'Apply in Style Studio →' : 'Try Style Studio →'}
+          </button>
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
@@ -363,7 +373,10 @@ export function PremiumView({
                   key={th.id}
                   type="button"
                   aria-pressed={selected}
-                  onClick={() => setPreviewThemeId(th.id)}
+                  onClick={() => {
+                    setPreviewThemeId(th.id);
+                    onPreviewThemeChange?.(th.id);
+                  }}
                   className={`flex items-center gap-2.5 px-3 py-2.5 rounded-2xl border text-left cursor-pointer transition-all ${
                     selected
                       ? 'bg-[var(--card-hover)] border-[var(--gold1)] shadow-sm'
@@ -402,33 +415,45 @@ export function PremiumView({
                 App-Wide Accent
               </span>
             </div>
-            <div className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="space-y-1 min-w-0">
-                <div className="text-2xl font-extrabold leading-tight">
-                  <StyledPlayerName
-                    name={state.signedIn ? state.settings.name || 'Hunter' : 'Shadow Monarch'}
-                    styleId="gold_foil"
-                    enabled
-                    glint={false}
-                  />
+            <div className="p-5 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="space-y-1 min-w-0">
+                  <div className="text-2xl font-extrabold leading-tight">
+                    <StyledPlayerName
+                      name={state.signedIn ? state.settings.name || 'Hunter' : 'Shadow Monarch'}
+                      styleId="gold_foil"
+                      enabled
+                      glint={false}
+                    />
+                  </div>
+                  <p className="text-xs text-[var(--mut)]">
+                    Recolors navigation pills, progress bars, action buttons, and public badges live across the app.
+                  </p>
                 </div>
-                <p className="text-xs text-[var(--mut)]">
-                  Recolors navigation pills, action buttons, profile banners, and public badges for every viewer.
-                </p>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span
+                    className="px-4 py-2 rounded-full text-xs font-extrabold text-[#110c05]"
+                    style={{ background: activePreviewTheme.accent }}
+                  >
+                    Primary Action
+                  </span>
+                  <span
+                    className="px-4 py-2 rounded-full text-xs font-bold border"
+                    style={{ borderColor: activePreviewTheme.accent, color: activePreviewTheme.accent }}
+                  >
+                    Secondary
+                  </span>
+                </div>
               </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <span
-                  className="px-4 py-2 rounded-full text-xs font-extrabold text-[#110c05]"
-                  style={{ background: activePreviewTheme.accent }}
-                >
-                  Primary Action
-                </span>
-                <span
-                  className="px-4 py-2 rounded-full text-xs font-bold border"
-                  style={{ borderColor: activePreviewTheme.accent, color: activePreviewTheme.accent }}
-                >
-                  Secondary
-                </span>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-[11px] text-[var(--mut)] tabular-nums">
+                  <span>Sovereign Pass &amp; XP Bar Preview</span>
+                  <span style={{ color: activePreviewTheme.accent }}>78%</span>
+                </div>
+                <div className="h-2.5 theme-progress-track">
+                  <div className="theme-progress-fill" style={{ width: '78%' }} />
+                </div>
               </div>
             </div>
           </div>
@@ -476,7 +501,7 @@ export function PremiumView({
           </div>
         </section>
       )}
-      </div>
+      </FadeUp>
     </div>
   );
 }

@@ -21,6 +21,7 @@ import {
   type PlayerState,
   type QuestProgressItem,
 } from '../engine/gameRules';
+import { FadeUp } from './FadeUp';
 import { GoldTagChip, StyledPlayerName } from './GoldElements';
 import {
   CharacterPortraitImg,
@@ -44,9 +45,10 @@ interface HomeViewProps {
   leaderboard: LeaderboardEntry[];
   premiumPlans: PremiumPlan[];
   quests: QuestProgressItem[];
+  claimingQuestIds?: Set<string>;
   playerStyles?: Record<string, PlayerCosmetics>;
   onClaimQuest: (questId: string) => void;
-  onNavigate: (tab: 'home' | 'shop' | 'season' | 'guilds' | 'pokemon' | 'profile' | 'ranks' | 'premium') => void;
+  onNavigate: (tab: 'home' | 'shop' | 'season' | 'guilds' | 'pokemon' | 'profile' | 'ranks' | 'premium' | 'chat') => void;
   onOpenPlayer: (uid: string) => void;
   onOpenPremium: () => void;
   onOpenLogin: () => void;
@@ -61,6 +63,7 @@ export function HomeView({
   leaderboard,
   premiumPlans,
   quests,
+  claimingQuestIds,
   playerStyles,
   onClaimQuest,
   onNavigate,
@@ -75,16 +78,16 @@ export function HomeView({
   const topThree = leaderboard.slice(0, 3);
 
   return (
-    <div className="space-y-4 sm:space-y-6 overflow-x-clip">
-      {/* 1. Season Spotlight Hero — full-bleed from y=0 behind the floating top bar */}
+    <div className="overflow-x-clip">
+      {/* 1. Season Spotlight Hero — Anchored cleanly below structural app bar */}
       <section
         aria-label="Active season spotlight"
-        className="w-full pt-20 sm:pt-24 pb-8 sm:pb-10 min-h-[340px] sm:min-h-[400px] flex items-end relative overflow-hidden"
+        className="w-full pt-16 sm:pt-20 pb-8 sm:pb-12 min-h-[370px] sm:min-h-[440px] flex items-end relative overflow-hidden border-b border-white/[0.07]"
       >
         <RegressorBackdropSlider align="right" />
 
         <div className="relative z-10 w-full max-w-6xl mx-auto px-4 sm:px-6">
-          <div className="w-full max-w-2xl space-y-3.5">
+          <FadeUp immediate index={0} className="w-full max-w-2xl space-y-3.5">
             <div className="flex flex-wrap items-center gap-2.5 text-xs font-bold tracking-[0.16em] uppercase text-[var(--gold1)]">
               <GoldIcon name="sparkle" className="w-3.5 h-3.5" />
               <span>{season ? `Season ${season.number} · ${season.tag}` : 'Active Season'}</span>
@@ -114,12 +117,11 @@ export function HomeView({
                     {(season.playerPoints ?? 0).toLocaleString('en-US')} {season.currencyLabel}
                   </span>
                 </div>
-                <div className="h-2 rounded-full bg-white/15 overflow-hidden">
+                <div className="h-2.5 theme-progress-track">
                   <div
-                    className="h-full rounded-full transition-all duration-500"
+                    className="theme-progress-fill"
                     style={{
                       width: `${Math.min(100, season.progressPercent ?? 0)}%`,
-                      background: 'var(--gold-grad)',
                     }}
                   />
                 </div>
@@ -143,14 +145,19 @@ export function HomeView({
                 Visit Armory
               </button>
             </div>
-          </div>
+          </FadeUp>
         </div>
       </section>
 
-      {/* 2. Season Cast Spotlight — Edge-masked portraits melting into backdrop */}
+      {/* 2. Season Cast Spotlight */}
       {featuredCast.length > 0 && (
-        <section aria-label="Featured season portraits" className="max-w-6xl mx-auto px-4 sm:px-6 -mt-3 sm:-mt-5 relative z-10">
-          <div className="flex items-baseline justify-between gap-4 mb-3">
+        <FadeUp
+          as="section"
+          index={1}
+          aria-label="Featured season portraits"
+          className="max-w-6xl mx-auto px-4 sm:px-6 py-7 sm:py-9 relative z-10"
+        >
+          <div className="flex items-baseline justify-between gap-4 mb-4">
             <div>
               <span className="text-[11px] font-bold uppercase tracking-[0.16em] text-[var(--gold-ink)]">
                 Featured Vanguard
@@ -214,15 +221,17 @@ export function HomeView({
               </button>
             ))}
           </div>
-        </section>
+        </FadeUp>
       )}
 
-      {/* 3. Realms — Full-bleed edge-masked panoramas synced directly into the canvas */}
-      <div className="space-y-1 sm:space-y-3">
+      {/* 3. Realms — Structured Horizontal Architectural Bands */}
+      <div className="divide-y divide-white/[0.06] border-t border-white/[0.06]">
         {/* Realm I: Guilds & Halls — Masked Live Guild Banner Panorama */}
-        <section
+        <FadeUp
+          as="section"
+          index={1}
           aria-label="Guilds and Halls"
-          className="relative overflow-hidden py-5 sm:py-7"
+          className="relative overflow-hidden py-8 sm:py-10"
         >
           {/* Edge-masked live guild artwork melting into --bg */}
           {leadGuild && (
@@ -283,7 +292,7 @@ export function HomeView({
                   ? `${guilds.length} active guild halls in Astral Town · Led by ${leadGuild.name} (${leadGuild.power.toLocaleString('en-US')} Power)`
                   : 'Inspect active guild halls, noticeboard jobs, treasuries, and exclusive armories.'}
               </p>
-              <div className="pt-1">
+              <div className="pt-1 flex flex-wrap items-center gap-2.5">
                 <button
                   type="button"
                   onClick={() => onNavigate('guilds')}
@@ -291,6 +300,14 @@ export function HomeView({
                 >
                   Enter Guild Halls
                   <span aria-hidden="true">→</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('chat')}
+                  className="btn-outline-gold px-4 py-2.5 text-xs sm:text-sm inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap bg-black/35 backdrop-blur-sm"
+                >
+                  <GoldIcon name="chat" className="w-4 h-4" />
+                  Open Realm Chat
                 </button>
               </div>
             </div>
@@ -333,12 +350,14 @@ export function HomeView({
               ))}
             </div>
           </div>
-        </section>
+        </FadeUp>
 
         {/* Realm II: Game Shop & Armory — Engraved Shop Artwork & Floating Weapons */}
-        <section
+        <FadeUp
+          as="section"
+          index={1}
           aria-label="Game Shop and Armory"
-          className="relative overflow-hidden py-6 sm:py-8"
+          className="relative overflow-hidden py-8 sm:py-10"
         >
           <ShopHeroBackdrop subtle />
 
@@ -396,12 +415,14 @@ export function HomeView({
               ))}
             </div>
           </div>
-        </section>
+        </FadeUp>
 
         {/* Realm III: Pokemon & Sinnoh League — Elemental Cosmic Arena */}
-        <section
+        <FadeUp
+          as="section"
+          index={1}
           aria-label="Pokemon and Sinnoh League"
-          className="relative overflow-hidden py-5 sm:py-7"
+          className="relative overflow-hidden py-8 sm:py-10"
         >
           <div
             className="absolute inset-0 pointer-events-none"
@@ -472,13 +493,15 @@ export function HomeView({
               ))}
             </div>
           </div>
-        </section>
+        </FadeUp>
       </div>
 
-      {/* 4. Global Standings — Open-Canvas Champions Podium (Background-Synced) */}
-      <section
+      {/* 4. Global Standings — Open-Canvas Champions Podium */}
+      <FadeUp
+        as="section"
+        index={1}
         aria-label="Global standings"
-        className="relative overflow-hidden py-4 sm:py-6"
+        className="relative overflow-hidden py-8 sm:py-10 border-t border-white/[0.06]"
       >
         <div
           className="absolute inset-0 pointer-events-none"
@@ -652,12 +675,14 @@ export function HomeView({
             </div>
           )}
         </div>
-      </section>
+      </FadeUp>
 
-      {/* 5. Astral Sovereign Pass — Swirling Showcase (Background-Synced) */}
-      <section
+      {/* 5. Astral Sovereign Pass — Swirling Showcase */}
+      <FadeUp
+        as="section"
+        index={1}
         aria-label="Astral Sovereign Pass"
-        className="relative overflow-hidden py-5 sm:py-7"
+        className="relative overflow-hidden py-8 sm:py-10 border-t border-white/[0.06]"
       >
         <div
           className="absolute inset-0 pointer-events-none"
@@ -742,12 +767,13 @@ export function HomeView({
             </div>
           )}
         </div>
-      </section>
+      </FadeUp>
 
-      {/* 6. Active Quests OR WhatsApp Hunter Sync */}
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 pb-4">
-        {state.signedIn ? (
-          <section aria-labelledby="quests-heading" className="space-y-4">
+      {/* 6. Active Quests OR Full-Bleed WhatsApp Hunter Sync */}
+      {state.signedIn ? (
+        <div className="border-t border-white/[0.06] py-8 sm:py-10">
+          <div className="max-w-6xl mx-auto px-4 sm:px-6">
+          <FadeUp as="section" index={1} aria-labelledby="quests-heading" className="space-y-4">
             <div className="flex items-baseline justify-between">
               <div>
                 <span className="text-[11px] font-bold uppercase tracking-[0.16em] text-[var(--gold-ink)]">
@@ -770,6 +796,7 @@ export function HomeView({
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {quests.map((q) => {
                   const pct = Math.min(100, Math.round((q.current / Math.max(1, q.goal)) * 100));
+                  const isClaiming = Boolean(claimingQuestIds?.has(q.id));
                   return (
                     <div
                       key={q.id}
@@ -803,7 +830,7 @@ export function HomeView({
                         <button
                           type="button"
                           onClick={() => onClaimQuest(q.id)}
-                          disabled={!q.ready || q.claimed}
+                          disabled={!q.ready || q.claimed || isClaiming}
                           className={`px-4 py-2 text-xs font-bold rounded-full cursor-pointer whitespace-nowrap shrink-0 ${
                             q.claimed
                               ? 'text-[var(--muted)] bg-white/[0.06]'
@@ -812,7 +839,7 @@ export function HomeView({
                                 : 'text-[var(--muted)] bg-white/[0.06] opacity-55 cursor-not-allowed'
                           }`}
                         >
-                          {q.claimed ? 'Claimed' : q.ready ? 'Claim' : 'Active'}
+                          {q.claimed ? 'Claimed' : isClaiming ? '...' : q.ready ? 'Claim' : 'Active'}
                         </button>
                       </div>
 
@@ -823,10 +850,10 @@ export function HomeView({
                           </span>
                           <span>{pct}%</span>
                         </div>
-                        <div className="h-1.5 rounded-full bg-white/[0.08] overflow-hidden">
+                        <div className="h-2 theme-progress-track">
                           <div
-                            className="h-full rounded-full transition-all duration-300"
-                            style={{ width: `${pct}%`, background: 'var(--gold-grad)' }}
+                            className="theme-progress-fill"
+                            style={{ width: `${pct}%` }}
                           />
                         </div>
                       </div>
@@ -835,16 +862,21 @@ export function HomeView({
                 })}
               </div>
             )}
-          </section>
-        ) : (
-          <section
-            aria-label="WhatsApp account sync"
-            className="relative overflow-hidden py-6 px-2 sm:px-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-t border-[var(--border-soft)]"
-            style={{
-              background:
-                'radial-gradient(ellipse 70% 100% at 25% 50%, color-mix(in srgb, var(--gold2) 14%, transparent), transparent 72%)',
-            }}
-          >
+          </FadeUp>
+          </div>
+        </div>
+      ) : (
+        <FadeUp
+          as="section"
+          index={1}
+          aria-label="WhatsApp account sync"
+          className="relative w-full overflow-hidden py-8 sm:py-10 border-t border-white/[0.06]"
+          style={{
+            background:
+              'radial-gradient(ellipse 75% 110% at 24% 50%, color-mix(in srgb, var(--gold2) 14%, transparent), transparent 72%)',
+          }}
+        >
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="space-y-1.5 max-w-xl">
               <span className="text-[11px] font-bold uppercase tracking-[0.16em] text-[var(--gold-ink)]">
                 Hunter Sync
@@ -859,13 +891,13 @@ export function HomeView({
             <button
               type="button"
               onClick={onOpenLogin}
-              className="btn-gold px-6 py-3 text-sm cursor-pointer whitespace-nowrap shrink-0"
+              className="btn-gold px-6 py-3 text-sm cursor-pointer whitespace-nowrap shrink-0 self-start sm:self-auto"
             >
               Sign in
             </button>
-          </section>
-        )}
-      </div>
+          </div>
+        </FadeUp>
+      )}
     </div>
   );
 }

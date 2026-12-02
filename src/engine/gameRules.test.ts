@@ -440,5 +440,268 @@ test('checkShopPurchaseEligibility validates level lock and currency shortfalls 
   assert.equal(ok.reason, undefined);
 });
 
+import {
+  applyOptimisticPurchase,
+  applyOptimisticQuestClaim,
+  detectLevelUp,
+  getSpinConfirmationSummary,
+} from './gameRules';
 
+test('Deep-linking supports shop item, pokemon dex, chat channels, and guild detail subtabs', () => {
+  assert.deepEqual(parseAppRoute('/shop', '?item=eternal_spear'), {
+    tab: 'shop',
+    shopItemId: 'eternal_spear',
+  });
+  assert.deepEqual(parseAppRoute('/pokemon', '?dex=448'), {
+    tab: 'pokemon',
+    pokemonDexId: 448,
+  });
+  assert.deepEqual(parseAppRoute('/guilds/emberwake', '?tab=shop'), {
+    tab: 'guilds',
+    guildId: 'emberwake',
+    guildTab: 'shop',
+  });
+  assert.deepEqual(parseAppRoute('/guilds/emberwake', '?tab=chat'), {
+    tab: 'guilds',
+    guildId: 'emberwake',
+    guildTab: 'chat',
+  });
+  assert.deepEqual(parseAppRoute('/chat'), {
+    tab: 'chat',
+    chatChannel: 'global',
+    chatTargetUid: null,
+  });
+  assert.deepEqual(parseAppRoute('/chat', '?channel=guild'), {
+    tab: 'chat',
+    chatChannel: 'guild',
+    chatTargetUid: null,
+  });
+  assert.deepEqual(parseAppRoute('/chat', '?channel=dm&to=hunter_9'), {
+    tab: 'chat',
+    chatChannel: 'dm',
+    chatTargetUid: 'hunter_9',
+  });
+
+  assert.equal(buildAppRouteUrl({ tab: 'shop', shopItemId: 'eternal_spear' }), '/shop?item=eternal_spear');
+  assert.equal(buildAppRouteUrl({ tab: 'pokemon', pokemonDexId: 448 }), '/pokemon?dex=448');
+  assert.equal(
+    buildAppRouteUrl({ tab: 'guilds', guildId: 'emberwake', guildTab: 'board' }),
+    '/guilds/emberwake?tab=board'
+  );
+  assert.equal(
+    buildAppRouteUrl({ tab: 'guilds', guildId: 'emberwake', guildTab: 'chat' }),
+    '/guilds/emberwake?tab=chat'
+  );
+  assert.equal(
+    buildAppRouteUrl({ tab: 'guilds', guildId: 'emberwake', guildTab: 'members' }),
+    '/guilds/emberwake'
+  );
+  assert.equal(buildAppRouteUrl({ tab: 'chat', chatChannel: 'global' }), '/chat');
+  assert.equal(buildAppRouteUrl({ tab: 'chat', chatChannel: 'guild' }), '/chat?channel=guild');
+  assert.equal(
+    buildAppRouteUrl({ tab: 'chat', chatChannel: 'dm', chatTargetUid: 'hunter_9' }),
+    '/chat?channel=dm&to=hunter_9'
+  );
+});
+
+test('Guest/free sandbox preview theme works when allowGuestPreview is explicitly enabled', () => {
+  assert.equal(resolveActiveAppTheme(false, false, undefined, undefined, 'crimson', false, false), 'gold');
+  assert.equal(resolveActiveAppTheme(false, false, undefined, undefined, 'crimson', false, true), 'crimson');
+  assert.equal(resolveActiveAppTheme(true, false, 'u1', undefined, 'emerald', false, true), 'emerald');
+});
+
+test('Optimistic purchase, quest claim, spin confirmation, and level-up helpers behave deterministically', () => {
+  const basePlayer = {
+    ...EMPTY_PLAYER_STATE,
+    signedIn: true,
+    level: 10,
+    solars: 5000,
+    gems: 80,
+    inventory: [
+      { id: 'hp_pot', name: 'Health Potion', type: 'consumable', rarity: 'common', qty: 2 },
+    ],
+  };
+
+  const afterPotion = applyOptimisticPurchase(basePlayer, {
+    id: 'hp_pot',
+    name: 'Health Potion',
+    type: 'consumable',
+    rarity: 'common',
+    price: 50,
+    currency: 'solars',
+    desc: 'Heals HP.',
+  }, 3);
+  assert.equal(afterPotion.solars, 4850);
+  assert.equal(afterPotion.inventory.find((s) => s.id === 'hp_pot')?.qty, 5);
+
+  const afterGemRelic = applyOptimisticPurchase(afterPotion, {
+    id: 'relic_orb',
+    name: 'Relic Orb',
+    type: 'offhand',
+    slot: 'offhand',
+    rarity: 'epic',
+    price: 30,
+    currency: 'gems',
+    desc: 'Boosts INT.',
+  });
+  assert.equal(afterGemRelic.gems, 50);
+  assert.equal(afterGemRelic.inventory[0].id, 'relic_orb');
+
+  const quests = [
+    { id: 'q1', name: 'Hunt', desc: '', track: 'daily', current: 3, goal: 3, claimed: false, ready: true, rewardLabel: '500 Solars' },
+    { id: 'q2', name: 'Duel', desc: '', track: 'daily', current: 1, goal: 5, claimed: false, ready: false, rewardLabel: '2 Gems' },
+  ];
+  const updatedQuests = applyOptimisticQuestClaim(quests, 'q1');
+  assert.equal(updatedQuests[0].claimed, true);
+  assert.equal(updatedQuests[0].ready, false);
+  assert.equal(updatedQuests[1].claimed, false);
+
+  const spin5 = getSpinConfirmationSummary(
+    { spinCost: 20, spinCurrency: 'gems', spinsLeft: 8, maxSpins: 10, exclusive: true },
+    5,
+    basePlayer
+  );
+  assert.equal(spin5.totalCost, 100);
+  assert.equal(spin5.canAfford, false);
+  assert.equal(spin5.missingAmount, 20);
+  assert.equal(spin5.exclusivityLabel, '1-of-1 Server Exclusive');
+
+  assert.deepEqual(detectLevelUp(10, 12), {
+    leveledUp: true,
+    previousLevel: 10,
+    newLevel: 12,
+    levelsGained: 2,
+  });
+  assert.deepEqual(detectLevelUp(12, 12).leveledUp, false);
+});
+
+import { formatFriendlyFirestoreError, safeNumber } from './gameRules';
+
+test('safeNumber and formatFriendlyFirestoreError handle malformed inputs cleanly', () => {
+  assert.equal(safeNumber(42, 0), 42);
+  assert.equal(safeNumber(' 18.5 ', 0), 18.5);
+  assert.equal(safeNumber('not-a-number', 7), 7);
+  assert.equal(safeNumber(Number.NaN, 1), 1);
+  assert.equal(safeNumber('', 9), 9);
+  assert.equal(safeNumber(null, 5), 5);
+
+  const wrappedPerm = new Error(
+    JSON.stringify({
+      error: 'FirebaseError: Missing or insufficient permissions.',
+      operationType: 'list',
+      path: 'chatRooms/global_realm/messages',
+    })
+  );
+  assert.match(formatFriendlyFirestoreError(wrappedPerm), /permission/i);
+  assert.equal(formatFriendlyFirestoreError(wrappedPerm).includes('operationType'), false);
+
+  const wrappedOffline = new Error(JSON.stringify({ error: 'Failed to get document because the client is offline.' }));
+  assert.match(formatFriendlyFirestoreError(wrappedOffline), /offline/i);
+  assert.equal(formatFriendlyFirestoreError(null, 'Fallback note'), 'Fallback note');
+});
+
+import {
+  applyAdventureBoxTransfer,
+  canBlockPlayer,
+  computeEffectiveBagFromChest,
+  sanitizePlayerSettings,
+} from './gameRules';
+
+test('canBlockPlayer protects Owners and Moderators while permitting regular player blocks', () => {
+  assert.equal(canBlockPlayer({ uid: 'u2', selfUid: 'u1', name: 'Rookie', role: 'Hunter' }).allowed, true);
+  assert.equal(canBlockPlayer({ uid: 'u1', selfUid: 'u1', name: 'Self' }).allowed, false);
+  assert.equal(canBlockPlayer({ uid: 'u3', selfUid: 'u1', isOwner: true, name: 'Nieves1' }).allowed, false);
+  assert.equal(canBlockPlayer({ uid: 'u4', selfUid: 'u1', isMod: true, name: 'ModKai' }).allowed, false);
+  assert.equal(canBlockPlayer({ uid: 'u5', selfUid: 'u1', isStaff: true, name: 'Staff' }).allowed, false);
+  assert.equal(canBlockPlayer({ uid: 'u6', selfUid: 'u1', isProtectedStaff: true, name: 'Any' }).allowed, false);
+  assert.equal(canBlockPlayer({ uid: 'u7', selfUid: 'u1', role: 'Moderator', name: 'Ash' }).allowed, false);
+});
+
+test('sanitizePlayerSettings preserves valid chat/notification settings and guards bad types', () => {
+  const sanitized = sanitizePlayerSettings({
+    allowPrivateDms: false,
+    notifyGlobal: true,
+    chatStyle: 'compact',
+    moderationFilter: 'strict',
+    volume: 140,
+  });
+  assert.equal(sanitized.allowPrivateDms, false);
+  assert.equal(sanitized.notifyGlobal, true);
+  assert.equal(sanitized.chatStyle, 'compact');
+  assert.equal(sanitized.moderationFilter, 'strict');
+  assert.equal(sanitized.volume, 100);
+  assert.equal(sanitized.browserNotifications, true);
+});
+
+test('Adventure Box storage computes effective bag counts and transfers bidirectionally', () => {
+  const botBag = [
+    { id: 'hp_pot', name: 'Health Potion', type: 'consumable', rarity: 'common', qty: 5 },
+    { id: 'solar_blade', name: 'Solar Blade', type: 'weapon', slot: 'weapon', rarity: 'legendary', qty: 1 },
+  ];
+  const initialChest = [
+    { id: 'hp_pot', name: 'Health Potion', type: 'consumable', rarity: 'common', qty: 2 },
+  ];
+
+  const effectiveBag = computeEffectiveBagFromChest(botBag, initialChest);
+  assert.equal(effectiveBag.find((i) => i.id === 'hp_pot')?.qty, 3);
+  assert.equal(effectiveBag.find((i) => i.id === 'solar_blade')?.qty, 1);
+
+  const movedOut = applyAdventureBoxTransfer(effectiveBag, initialChest, botBag[1], 'to_chest', 1);
+  assert.equal(movedOut.ok, true);
+  assert.equal(movedOut.nextBag.some((i) => i.id === 'solar_blade'), false);
+  assert.equal(movedOut.nextChest.find((i) => i.id === 'solar_blade')?.qty, 1);
+
+  const movedBack = applyAdventureBoxTransfer(movedOut.nextBag, movedOut.nextChest, botBag[0], 'to_bag', 2);
+  assert.equal(movedBack.ok, true);
+  assert.equal(movedBack.nextBag.find((i) => i.id === 'hp_pot')?.qty, 5);
+  assert.equal(movedBack.nextChest.some((i) => i.id === 'hp_pot'), false);
+});
+
+import {
+  isSameScreenRoute,
+  popScreenRoute,
+  pushScreenRoute,
+  replaceTopScreenRoute,
+  type AppRoute,
+} from './navigation';
+
+test('Screen-stack navigation keeps intra-screen switches in-place and returns straight to previous app screen on Back', () => {
+  let stack: AppRoute[] = [{ tab: 'home' }];
+
+  // Open Chats on Global
+  const enterChat = pushScreenRoute(stack, { tab: 'chat', chatChannel: 'global' });
+  assert.equal(enterChat.didPushScreen, true);
+  stack = enterChat.nextStack;
+  assert.equal(stack.length, 2);
+
+  // Switch inside Chats: Global -> DMs -> Guild Chat -> DMs
+  assert.equal(
+    isSameScreenRoute({ tab: 'chat', chatChannel: 'global' }, { tab: 'chat', chatChannel: 'dm' }),
+    true
+  );
+  const toDm = pushScreenRoute(stack, { tab: 'chat', chatChannel: 'dm', chatTargetUid: 'hunter_1' });
+  assert.equal(toDm.didPushScreen, false);
+  stack = replaceTopScreenRoute(toDm.nextStack, { tab: 'chat', chatChannel: 'guild' });
+  assert.equal(stack.length, 2);
+
+  // Pressing Back exits straight to Home (NOT Global!)
+  const backToHome = popScreenRoute(stack);
+  assert.equal(backToHome.hadPrevious, true);
+  assert.equal(backToHome.targetRoute.tab, 'home');
+  assert.equal(backToHome.nextStack.length, 1);
+
+  // Ranks -> Player Profile -> DM Chat -> Back returns to Player -> Back returns to Ranks -> Back returns to Home
+  stack = pushScreenRoute(backToHome.nextStack, { tab: 'ranks' }).nextStack;
+  stack = pushScreenRoute(stack, { tab: 'player', playerUid: 'jasyne_uid' }).nextStack;
+  stack = pushScreenRoute(stack, { tab: 'chat', chatChannel: 'dm', chatTargetUid: 'jasyne_uid' }).nextStack;
+  stack = replaceTopScreenRoute(stack, { tab: 'chat', chatChannel: 'global' });
+  assert.equal(stack.length, 4);
+
+  const backToPlayer = popScreenRoute(stack);
+  assert.deepEqual(backToPlayer.targetRoute, { tab: 'player', playerUid: 'jasyne_uid' });
+  const backToRanks = popScreenRoute(backToPlayer.nextStack);
+  assert.deepEqual(backToRanks.targetRoute, { tab: 'ranks' });
+  const backHomeFinal = popScreenRoute(backToRanks.nextStack);
+  assert.deepEqual(backHomeFinal.targetRoute, { tab: 'home' });
+});
 

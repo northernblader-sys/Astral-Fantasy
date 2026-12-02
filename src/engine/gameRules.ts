@@ -6,6 +6,8 @@ import {
 } from '../data/botData';
 
 export type DisplayTheme = 'dark' | 'light' | 'auto';
+export type ChatVisualStyle = 'glass' | 'compact';
+export type ChatModerationLevel = 'strict' | 'standard' | 'off';
 
 export interface PlayerSettings {
   name: string;
@@ -16,6 +18,21 @@ export interface PlayerSettings {
   displayTheme: DisplayTheme;
   reduceMotion: boolean;
   botApiUrl: string;
+  // Chat, Privacy & Notifications
+  allowPrivateDms: boolean;
+  browserNotifications: boolean;
+  notificationSound: boolean;
+  notifyDms: boolean;
+  notifyMentions: boolean;
+  notifyGuild: boolean;
+  notifyGlobal: boolean;
+  chatStyle: ChatVisualStyle;
+  enableMarkdown: boolean;
+  largeEmotes: boolean;
+  showChatImages: boolean;
+  blurChatImages: boolean;
+  moderationFilter: ChatModerationLevel;
+  enterToSend: boolean;
 }
 
 export interface PlayerStats {
@@ -138,6 +155,20 @@ export const EMPTY_PLAYER_STATE: PlayerState = {
     displayTheme: 'dark',
     reduceMotion: false,
     botApiUrl: DEFAULT_BOT_API_URL,
+    allowPrivateDms: true,
+    browserNotifications: true,
+    notificationSound: true,
+    notifyDms: true,
+    notifyMentions: true,
+    notifyGuild: true,
+    notifyGlobal: false,
+    chatStyle: 'glass',
+    enableMarkdown: true,
+    largeEmotes: true,
+    showChatImages: true,
+    blurChatImages: false,
+    moderationFilter: 'standard',
+    enterToSend: true,
   },
 };
 
@@ -564,4 +595,342 @@ export function checkShopPurchaseEligibility(
   };
 }
 
+export function applyOptimisticPurchase(
+  state: PlayerState,
+  item: Pick<
+    ShopEntry,
+    'id' | 'name' | 'type' | 'slot' | 'rarity' | 'price' | 'currency' | 'sellPrice' | 'desc' | 'image' | 'statBonuses'
+  >,
+  qty = 1
+): PlayerState {
+  const count = Math.max(1, Math.floor(qty));
+  const totalCost = Math.max(0, Number(item.price) * count);
+  const nextSolars = item.currency === 'solars' ? Math.max(0, state.solars - totalCost) : state.solars;
+  const nextGems = item.currency === 'gems' ? Math.max(0, state.gems - totalCost) : state.gems;
+
+  const existingIdx = state.inventory.findIndex((s) => s.id === item.id);
+  const nextInventory = [...state.inventory];
+  if (existingIdx >= 0) {
+    const existing = nextInventory[existingIdx];
+    nextInventory[existingIdx] = { ...existing, qty: existing.qty + count };
+  } else {
+    nextInventory.unshift({
+      id: item.id,
+      instanceId: item.id,
+      name: item.name,
+      type: item.type,
+      slot: item.slot ?? null,
+      rarity: item.rarity,
+      qty: count,
+      sellPrice: item.sellPrice ?? null,
+      description: item.desc,
+      image: item.image,
+      statBonuses: item.statBonuses ?? null,
+    });
+  }
+
+  return {
+    ...state,
+    solars: nextSolars,
+    gems: nextGems,
+    inventory: nextInventory,
+  };
+}
+
+export function applyOptimisticQuestClaim(
+  quests: QuestProgressItem[],
+  questId: string
+): QuestProgressItem[] {
+  return quests.map((q) =>
+    q.id === questId ? { ...q, claimed: true, ready: false } : q
+  );
+}
+
+export interface SpinConfirmationSummary {
+  count: number;
+  unitCost: number;
+  totalCost: number;
+  currencyLabel: 'Gems' | 'Solars';
+  currentBalance: number;
+  balanceAfter: number;
+  canAfford: boolean;
+  missingAmount: number;
+  spinsLeft: number | null;
+  maxSpins: number | null;
+  exclusivityLabel: string;
+}
+
+export function getSpinConfirmationSummary(
+  char: {
+    spinCost?: number;
+    spinCurrency?: 'gems' | 'solars';
+    spinsLeft?: number;
+    maxSpins?: number;
+    exclusive?: boolean;
+    spinOnly?: boolean;
+  },
+  count: number,
+  player: Pick<PlayerState, 'signedIn' | 'solars' | 'gems'>
+): SpinConfirmationSummary {
+  const safeCount = Math.max(1, Math.floor(count));
+  const unitCost = Math.max(0, Number(char.spinCost ?? 10));
+  const totalCost = unitCost * safeCount;
+  const currencyLabel = char.spinCurrency === 'solars' ? 'Solars' : 'Gems';
+  const currentBalance = currencyLabel === 'Solars' ? player.solars : player.gems;
+  const canAfford = !player.signedIn || currentBalance >= totalCost;
+  const missingAmount = player.signedIn ? Math.max(0, totalCost - currentBalance) : 0;
+  const balanceAfter = player.signedIn ? Math.max(0, currentBalance - totalCost) : 0;
+  const exclusivityLabel = char.exclusive
+    ? '1-of-1 Server Exclusive'
+    : char.spinOnly
+      ? 'Spin-Only Banner'
+      : 'Limited Banner';
+
+  return {
+    count: safeCount,
+    unitCost,
+    totalCost,
+    currencyLabel,
+    currentBalance,
+    balanceAfter,
+    canAfford,
+    missingAmount,
+    spinsLeft: char.spinsLeft != null ? Number(char.spinsLeft) : null,
+    maxSpins: char.maxSpins != null ? Number(char.maxSpins) : null,
+    exclusivityLabel,
+  };
+}
+
+export function detectLevelUp(
+  prevLevel: number,
+  nextLevel: number
+): { leveledUp: boolean; previousLevel: number; newLevel: number; levelsGained: number } {
+  const prev = Math.max(1, Math.floor(prevLevel));
+  const next = Math.max(1, Math.floor(nextLevel));
+  const levelsGained = Math.max(0, next - prev);
+  return {
+    leveledUp: levelsGained > 0,
+    previousLevel: prev,
+    newLevel: next,
+    levelsGained,
+  };
+}
+
+export function safeNumber(val: unknown, fallback = 0): number {
+  if (typeof val === 'number') {
+    return Number.isFinite(val) ? val : fallback;
+  }
+  if (typeof val === 'string') {
+    const trimmed = val.trim();
+    if (!trimmed) return fallback;
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) ? parsed : fallback;
+  }
+  return fallback;
+}
+
+export function formatFriendlyFirestoreError(
+  err: unknown,
+  fallback = 'Unable to sync Cloud Chat right now.'
+): string {
+  let raw = err instanceof Error ? err.message : typeof err === 'string' ? err : '';
+  if (!raw.trim()) return fallback;
+
+  if (raw.trim().startsWith('{')) {
+    try {
+      const parsed = JSON.parse(raw) as { error?: unknown };
+      if (typeof parsed.error === 'string' && parsed.error.trim()) {
+        raw = parsed.error.trim();
+      }
+    } catch {
+      // keep raw if JSON parsing fails
+    }
+  }
+
+  const lower = raw.toLowerCase();
+  if (lower.includes('permission_denied') || lower.includes('missing or insufficient permissions')) {
+    return 'You do not have permission for that Cloud Chat action. Try reconnecting your Google Chat session.';
+  }
+  if (lower.includes('the client is offline') || lower.includes('unavailable') || lower.includes('network')) {
+    return 'Cloud Chat is temporarily offline. Check your connection and try again.';
+  }
+  if (lower.includes('unauthenticated') || lower.includes('auth')) {
+    return 'Please connect Cloud Chat with Google first.';
+  }
+  if (lower.includes('quota')) {
+    return 'Cloud Chat daily quota has been reached. Please try again later.';
+  }
+  if (lower.includes('not-found') || lower.includes('not found')) {
+    return 'That chat thread could not be found.';
+  }
+
+  return raw.length > 180 ? `${raw.slice(0, 177).trimEnd()}...` : raw;
+}
+
+export function sanitizePlayerSettings(
+  raw: Partial<PlayerSettings> | null | undefined,
+  fallback: PlayerSettings = EMPTY_PLAYER_STATE.settings
+): PlayerSettings {
+  const s = raw ?? {};
+  const boolVal = (v: unknown, def: boolean) => (typeof v === 'boolean' ? v : def);
+  const displayTheme: DisplayTheme =
+    s.displayTheme === 'dark' || s.displayTheme === 'light' || s.displayTheme === 'auto'
+      ? s.displayTheme
+      : fallback.displayTheme;
+  const chatStyle: ChatVisualStyle =
+    s.chatStyle === 'glass' || s.chatStyle === 'compact' ? s.chatStyle : fallback.chatStyle;
+  const moderationFilter: ChatModerationLevel =
+    s.moderationFilter === 'strict' || s.moderationFilter === 'standard' || s.moderationFilter === 'off'
+      ? s.moderationFilter
+      : fallback.moderationFilter;
+  const vol = typeof s.volume === 'number' && Number.isFinite(s.volume) ? Math.min(100, Math.max(0, Math.round(s.volume))) : fallback.volume;
+
+  return {
+    name: typeof s.name === 'string' ? s.name : fallback.name,
+    handle: typeof s.handle === 'string' ? s.handle : fallback.handle,
+    bio: typeof s.bio === 'string' ? s.bio : fallback.bio,
+    sfx: boolVal(s.sfx, fallback.sfx),
+    volume: vol,
+    displayTheme,
+    reduceMotion: boolVal(s.reduceMotion, fallback.reduceMotion),
+    botApiUrl: typeof s.botApiUrl === 'string' && s.botApiUrl.trim() ? s.botApiUrl : fallback.botApiUrl,
+    allowPrivateDms: boolVal(s.allowPrivateDms, fallback.allowPrivateDms),
+    browserNotifications: boolVal(s.browserNotifications, fallback.browserNotifications),
+    notificationSound: boolVal(s.notificationSound, fallback.notificationSound),
+    notifyDms: boolVal(s.notifyDms, fallback.notifyDms),
+    notifyMentions: boolVal(s.notifyMentions, fallback.notifyMentions),
+    notifyGuild: boolVal(s.notifyGuild, fallback.notifyGuild),
+    notifyGlobal: boolVal(s.notifyGlobal, fallback.notifyGlobal),
+    chatStyle,
+    enableMarkdown: boolVal(s.enableMarkdown, fallback.enableMarkdown),
+    largeEmotes: boolVal(s.largeEmotes, fallback.largeEmotes),
+    showChatImages: boolVal(s.showChatImages, fallback.showChatImages),
+    blurChatImages: boolVal(s.blurChatImages, fallback.blurChatImages),
+    moderationFilter,
+    enterToSend: boolVal(s.enterToSend, fallback.enterToSend),
+  };
+}
+
+export interface BlockTargetDescriptor {
+  uid?: string | null;
+  selfUid?: string | null;
+  name?: string | null;
+  role?: string | null;
+  isOwner?: boolean;
+  isMod?: boolean;
+  isStaff?: boolean;
+  isAdmin?: boolean;
+  isProtectedStaff?: boolean;
+}
+
+const PROTECTED_ROLE_NAMES = new Set(['owner', 'mod', 'moderator', 'staff', 'admin', 'celestial']);
+
+export function canBlockPlayer(target: BlockTargetDescriptor): {
+  allowed: boolean;
+  reason?: string;
+} {
+  if (target.uid && target.selfUid && target.uid === target.selfUid) {
+    return { allowed: false, reason: 'You cannot block yourself.' };
+  }
+  const normalizedRole = String(target.role ?? '').trim().toLowerCase();
+  const normalizedName = String(target.name ?? '').trim().toLowerCase();
+  if (
+    target.isProtectedStaff ||
+    target.isOwner ||
+    target.isMod ||
+    target.isStaff ||
+    target.isAdmin ||
+    PROTECTED_ROLE_NAMES.has(normalizedRole) ||
+    normalizedName === 'nieves1'
+  ) {
+    return { allowed: false, reason: 'Owners and Moderators cannot be blocked.' };
+  }
+  return { allowed: true };
+}
+
+export function getInventoryItemKey(item: Pick<InventoryStack, 'id' | 'instanceId' | 'name'>): string {
+  const inst = String(item.instanceId ?? '').trim();
+  const baseId = String(item.id || item.name || '').trim();
+  return inst && inst !== baseId ? `${baseId}::${inst}` : baseId;
+}
+
+export function computeEffectiveBagFromChest(
+  botBag: readonly InventoryStack[],
+  chestItems: readonly InventoryStack[]
+): InventoryStack[] {
+  if (!chestItems.length) return [...botBag];
+  const chestQtyByKey = new Map<string, number>();
+  for (const c of chestItems) {
+    const key = getInventoryItemKey(c);
+    chestQtyByKey.set(key, (chestQtyByKey.get(key) ?? 0) + Math.max(0, Math.floor(c.qty)));
+  }
+  const result: InventoryStack[] = [];
+  for (const item of botBag) {
+    const key = getInventoryItemKey(item);
+    const inChest = chestQtyByKey.get(key) ?? 0;
+    const remaining = Math.max(0, Math.floor(item.qty) - inChest);
+    if (inChest > 0) {
+      chestQtyByKey.set(key, Math.max(0, inChest - Math.floor(item.qty)));
+    }
+    if (remaining > 0) {
+      result.push({ ...item, qty: remaining });
+    }
+  }
+  return result;
+}
+
+export function applyAdventureBoxTransfer(
+  bag: readonly InventoryStack[],
+  chest: readonly InventoryStack[],
+  item: InventoryStack,
+  direction: 'to_chest' | 'to_bag',
+  requestedQty = 1
+): {
+  ok: boolean;
+  error?: string;
+  nextBag: InventoryStack[];
+  nextChest: InventoryStack[];
+  movedQty: number;
+} {
+  const key = getInventoryItemKey(item);
+  const nextBag = bag.map((s) => ({ ...s }));
+  const nextChest = chest.map((s) => ({ ...s }));
+  const desired = Math.max(1, Math.floor(requestedQty));
+
+  if (direction === 'to_chest') {
+    const idx = nextBag.findIndex((s) => getInventoryItemKey(s) === key);
+    if (idx === -1 || nextBag[idx].qty <= 0) {
+      return { ok: false, error: 'Item is not in your Inventory Bag.', nextBag, nextChest, movedQty: 0 };
+    }
+    const movedQty = Math.min(desired, nextBag[idx].qty);
+    nextBag[idx].qty -= movedQty;
+    const template = { ...nextBag[idx], qty: movedQty };
+    if (nextBag[idx].qty <= 0) nextBag.splice(idx, 1);
+
+    const chestIdx = nextChest.findIndex((s) => getInventoryItemKey(s) === key);
+    if (chestIdx >= 0) {
+      nextChest[chestIdx].qty += movedQty;
+    } else {
+      nextChest.unshift(template);
+    }
+    return { ok: true, nextBag, nextChest, movedQty };
+  }
+
+  const chestIdx = nextChest.findIndex((s) => getInventoryItemKey(s) === key);
+  if (chestIdx === -1 || nextChest[chestIdx].qty <= 0) {
+    return { ok: false, error: 'Item is not in your Adventure Chest.', nextBag, nextChest, movedQty: 0 };
+  }
+  const movedQty = Math.min(desired, nextChest[chestIdx].qty);
+  nextChest[chestIdx].qty -= movedQty;
+  const template = { ...nextChest[chestIdx], qty: movedQty };
+  if (nextChest[chestIdx].qty <= 0) nextChest.splice(chestIdx, 1);
+
+  const bagIdx = nextBag.findIndex((s) => getInventoryItemKey(s) === key);
+  if (bagIdx >= 0) {
+    nextBag[bagIdx].qty += movedQty;
+  } else {
+    nextBag.unshift(template);
+  }
+  return { ok: true, nextBag, nextChest, movedQty };
+}
 

@@ -26,9 +26,10 @@ interface GlobalSearchModalProps {
   onClose: () => void;
   onOpenPlayer: (uid: string, lookupFallback?: LookupAccountResult | null) => void;
   onOpenGuild: (guildId: string) => void;
-  onOpenShopItem: () => void;
+  onOpenShopItem: (itemId: string) => void;
   onOpenCharacter: (characterId: string) => void;
-  onOpenPokemon: () => void;
+  onOpenPokemon: (dexId: number, name: string) => void;
+  onOpenChat?: () => void;
 }
 
 export function GlobalSearchModal({
@@ -44,6 +45,7 @@ export function GlobalSearchModal({
   onOpenShopItem,
   onOpenCharacter,
   onOpenPokemon,
+  onOpenChat,
 }: GlobalSearchModalProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -208,6 +210,27 @@ export function GlobalSearchModal({
         </form>
 
         <div className="max-h-[58vh] overflow-y-auto space-y-4 pr-1">
+          {!q && onOpenChat && (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenChat();
+              }}
+              className="w-full flex items-center justify-between gap-3 p-3 rounded-2xl bg-[var(--surface)] hover:bg-[var(--card-hover)] border border-[var(--gold2)]/40 text-left cursor-pointer transition-colors"
+            >
+              <span className="flex items-center gap-2.5 min-w-0">
+                <span className="w-8 h-8 rounded-full gold-fill flex items-center justify-center shrink-0">
+                  <GoldIcon name="chat" className="w-4 h-4" />
+                </span>
+                <span className="min-w-0">
+                  <span className="block text-xs font-extrabold text-[var(--ink)]">Realm Chat &amp; Direct Messages</span>
+                  <span className="block text-[11px] text-[var(--muted)]">Global lounge, Guild Hall chat &amp; 1-on-1 DMs</span>
+                </span>
+              </span>
+              <span className="text-xs font-bold text-[var(--gold-ink)] shrink-0">Open →</span>
+            </button>
+          )}
           {/* Players */}
           {(mergedPlayers.length > 0 || remoteLookup) && (
             <section className="space-y-1.5">
@@ -346,7 +369,7 @@ export function GlobalSearchModal({
                     type="button"
                     onClick={() => {
                       onClose();
-                      onOpenShopItem();
+                      onOpenShopItem(it.id);
                     }}
                     className="flex items-center gap-2.5 p-2.5 rounded-2xl bg-[var(--surface)] hover:bg-[var(--card-hover)] border border-[var(--border-soft)] text-left cursor-pointer transition-colors"
                   >
@@ -376,7 +399,7 @@ export function GlobalSearchModal({
                     type="button"
                     onClick={() => {
                       onClose();
-                      onOpenPokemon();
+                      onOpenPokemon(pk.dexId, pk.name);
                     }}
                     className="flex items-center gap-2.5 p-2.5 rounded-2xl bg-[var(--surface)] hover:bg-[var(--card-hover)] border border-[var(--border-soft)] text-left cursor-pointer transition-colors"
                   >

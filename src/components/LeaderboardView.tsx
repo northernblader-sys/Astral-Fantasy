@@ -14,6 +14,7 @@ import {
   searchBotPlayers,
   type LookupAccountResult,
 } from '../services/botApi';
+import { FadeUp } from './FadeUp';
 import { GoldTagChip, StyledPlayerName } from './GoldElements';
 import { GoldIcon, GoldSwirlCrest, PlayerAvatarImg } from './Icons';
 
@@ -143,68 +144,60 @@ export function LeaderboardView({
 
   return (
     <div className="space-y-6 pb-8">
-      {/* Engraved Full-Bleed Leaderboard Hero */}
+      {/* Structured Full-Bleed Leaderboard Hero */}
       <section
         aria-label="Leaderboard"
-        className="relative w-full overflow-hidden pt-5 sm:pt-7 pb-6 sm:pb-8"
+        className="relative w-full overflow-hidden pt-10 sm:pt-14 pb-7 sm:pb-9 min-h-[210px] sm:min-h-[245px] flex items-end border-b border-white/[0.07]"
       >
         <div
           className="absolute inset-0 pointer-events-none"
           style={{
             background:
-              'radial-gradient(ellipse 68% 95% at 78% 36%, color-mix(in srgb, var(--gold2) 20%, transparent), transparent 72%), linear-gradient(180deg, rgba(10,9,8,0.22) 0%, transparent 45%, var(--bg) 100%)',
+              'radial-gradient(ellipse 68% 95% at 78% 36%, color-mix(in srgb, var(--gold2) 20%, transparent), transparent 72%), linear-gradient(180deg, rgba(10,9,8,0.16) 0%, transparent 45%, var(--bg) 100%)',
           }}
           aria-hidden="true"
         />
         <GoldSwirlCrest
           variant="gold"
-          className="absolute right-0 top-1/2 -translate-y-1/2 w-[340px] sm:w-[440px] h-auto opacity-55"
+          className="absolute right-0 top-1/2 -translate-y-1/2 w-[340px] sm:w-[440px] h-auto opacity-70"
         />
 
-        <div className="relative z-10 max-w-6xl mx-auto px-4 sm:px-6 flex flex-wrap items-end justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={onBack}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-black/55 hover:bg-black/75 backdrop-blur-md border border-white/15 text-xs font-bold text-white cursor-pointer transition-colors shrink-0"
-            >
-              <GoldIcon name="back" className="w-4 h-4 text-[var(--gold1)]" />
-              Back
-            </button>
-            <div>
-              <span className="text-[11px] font-bold uppercase tracking-[0.16em] text-[var(--gold-ink)]">
-                Global Standings
-              </span>
-              <h1 className="text-2xl sm:text-4xl font-extrabold tracking-tight">Leaderboard</h1>
-              <p className="text-xs text-[var(--muted)] mt-0.5">
-                Tap any player to inspect their banner &amp; mini-profile
-              </p>
-            </div>
-          </div>
+        <div className="relative z-10 w-full max-w-6xl mx-auto px-4 sm:px-6 flex flex-wrap items-end justify-between gap-4">
+          <FadeUp immediate index={0}>
+            <span className="text-[11px] font-bold uppercase tracking-[0.16em] text-[var(--gold-ink)]">
+              Global Standings
+            </span>
+            <h1 className="text-3xl sm:text-5xl font-extrabold tracking-tight mt-0.5">Leaderboard</h1>
+            <p className="text-xs sm:text-sm text-[var(--muted)] mt-1">
+              Tap any player to inspect their banner &amp; mini-profile
+            </p>
+          </FadeUp>
 
-          <div
-            className="flex flex-wrap p-1 rounded-2xl sm:rounded-full bg-[var(--surface)]/90 backdrop-blur-md border border-[var(--border-soft)] gap-1"
-            role="tablist"
-          >
-            {boardTabs.map((b) => (
-              <button
-                key={b.id}
-                type="button"
-                role="tab"
-                aria-selected={activeBoard === b.id}
-                onClick={() => setActiveBoard(b.id)}
-                className={`px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer whitespace-nowrap ${
-                  activeBoard === b.id ? 'gold-fill' : 'text-[var(--muted)] hover:text-[var(--ink)]'
-                }`}
-              >
-                {b.label}
-              </button>
-            ))}
-          </div>
+          <FadeUp immediate index={1}>
+            <div
+              className="flex flex-wrap p-1 rounded-xl bg-[var(--surface)]/90 backdrop-blur-md border border-[var(--border-soft)] gap-1"
+              role="tablist"
+            >
+              {boardTabs.map((b) => (
+                <button
+                  key={b.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={activeBoard === b.id}
+                  onClick={() => setActiveBoard(b.id)}
+                  className={`px-3.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer whitespace-nowrap transition-colors ${
+                    activeBoard === b.id ? 'gold-fill' : 'text-[var(--muted)] hover:text-[var(--ink)]'
+                  }`}
+                >
+                  {b.label}
+                </button>
+              ))}
+            </div>
+          </FadeUp>
         </div>
       </section>
 
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 space-y-6">
+      <FadeUp index={1} className="max-w-6xl mx-auto px-4 sm:px-6 space-y-6">
 
       {/* Player Search Bar */}
       <form onSubmit={handleSearchPlayers} className="flex items-center gap-2.5">
@@ -231,7 +224,7 @@ export function LeaderboardView({
               }
             }}
             placeholder="Search player name or @username..."
-            className="w-full pl-11 pr-4 py-2.5 rounded-full bg-[var(--card)] text-sm text-[var(--ink)] placeholder:text-[var(--muted)] border border-[var(--border-soft)]"
+            className="w-full pl-11 pr-4 py-2.5 rounded-xl bg-[var(--card)] text-sm text-[var(--ink)] placeholder:text-[var(--muted)] border border-[var(--border-soft)]"
           />
         </div>
         <button
@@ -611,7 +604,7 @@ export function LeaderboardView({
           </button>
         );
       })()}
-      </div>
+      </FadeUp>
     </div>
   );
 }

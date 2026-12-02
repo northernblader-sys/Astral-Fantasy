@@ -31,6 +31,7 @@ interface StyleStudioProps {
   onResetCosmetics: () => Promise<void>;
   onPreviewThemeChange?: (theme: ProfileThemeId | null) => void;
   onOpenPremium: () => void;
+  onOpenLogin?: () => void;
   onToast: (msg: string) => void;
 }
 
@@ -52,6 +53,7 @@ export function StyleStudio({
   onResetCosmetics,
   onPreviewThemeChange,
   onOpenPremium,
+  onOpenLogin,
   onToast,
 }: StyleStudioProps) {
   const roleInput = {
@@ -107,20 +109,14 @@ export function StyleStudio({
 
   const handleToggleTag = (tagId: string) => {
     const check = canUseGoldTag(tagId, access);
-    if (!check.allowed) {
+    if (!check.allowed && check.lockLabel !== 'Premium') {
       if (check.lockLabel === 'Mods Only') {
         onToast('Moderator, Staff, Support & Updates badges are exclusively for Moderators.');
       } else if (check.lockLabel === 'Top 10 Only') {
         onToast('Veteran & Mythic badges unlock for players ranked Top 10 on the leaderboard.');
       } else if (check.lockLabel === 'Owner Only') {
         onToast('Celestial & Royal badges are reserved for the Owner.');
-      } else {
-        onToast('Upgrade to Premium to equip custom tags.');
       }
-      return;
-    }
-    if (!canEdit) {
-      onToast('Upgrade to Premium to customize & save your profile tags.');
       return;
     }
     setDraft((prev) => {
@@ -136,30 +132,18 @@ export function StyleStudio({
   };
 
   const handleSelectTheme = (id: ProfileThemeId) => {
-    if (!canEdit) {
-      onToast('Profile themes unlock with Astral Premium.');
-      return;
-    }
     setDraft((prev) => ({ ...prev, profileThemeId: id }));
     onPreviewThemeChange?.(id);
   };
 
   const handleSelectNameStyle = (id: string) => {
-    if (!canEdit) {
-      onToast('Name styles unlock with Astral Premium.');
-      return;
-    }
     setDraft((prev) => ({ ...prev, nameStyleId: id }));
   };
 
   const handleSelectShape = (id: ContainerShapeId) => {
-    if (!canEdit) {
-      onToast('Container shapes unlock with Astral Premium.');
-      return;
-    }
     const def = getContainerShapeById(id);
     if (!def.supportsProfileBox) {
-      onToast(`${def.label} showcase badge previewed — pick Gold Panel, Cut Corners, Arch, Soft Squircle, Framed, Heads Up, or Ticket for your profile card.`);
+      onToast(`${def.label} badge previewed — pick Gold Panel, Cut Corners, Arch, Soft Squircle, Framed, Heads Up, or Ticket for your profile card.`);
       return;
     }
     setDraft((prev) => ({ ...prev, containerShapeId: id }));
@@ -196,25 +180,52 @@ export function StyleStudio({
 
   return (
     <div className="space-y-8">
-      {/* Premium Lock Banner OR Live Action Bar */}
+      {/* Live Preview Conversion Banner OR Save Bar */}
       {!canEdit ? (
         <div className="gold-sh sh-accent flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="space-y-1">
             <div className="inline-flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-[var(--gold-ink)]">
-              <GoldIcon name="lock" className="w-4 h-4" />
-              Premium Style Studio Locked
+              <GoldIcon name="sparkle" className="w-4 h-4" />
+              Try Style Studio · Live Sandbox
             </div>
-            <p className="text-xs sm:text-sm text-[#e6dfd1] max-w-2xl leading-relaxed">
-              Only active Premium members can customize their Name Style, Profile Theme, Container Shapes, Status Bubble, and Tags. When equipped, everyone sees your style across Leaderboards and Profiles.
+            <p className="text-xs sm:text-sm text-[var(--ink)]/90 max-w-2xl leading-relaxed">
+              Tap any Theme, Name Style, Container Shape, or Avatar Emblem below to transform the live app &amp; preview card.{' '}
+              {state.signedIn
+                ? 'Activate Sovereign Premium to equip and display your style to everyone.'
+                : 'Sign in with Sovereign Premium to save and display your style across the realm.'}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onOpenPremium}
-            className="btn-gold px-5 py-2.5 text-xs cursor-pointer whitespace-nowrap shrink-0"
-          >
-            View Premium Plans
-          </button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setDraft({
+                  ...DEFAULT_PLAYER_COSMETICS,
+                  tagIds: getDefaultTagsForAccess(access),
+                });
+                onPreviewThemeChange?.(null);
+              }}
+              className="btn-outline-gold px-3.5 py-2 text-xs cursor-pointer whitespace-nowrap"
+            >
+              Reset Preview
+            </button>
+            {!state.signedIn && onOpenLogin && (
+              <button
+                type="button"
+                onClick={onOpenLogin}
+                className="btn-outline-gold px-4 py-2 text-xs cursor-pointer whitespace-nowrap"
+              >
+                Sign in
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onOpenPremium}
+              className="btn-gold px-5 py-2 text-xs cursor-pointer whitespace-nowrap"
+            >
+              Unlock &amp; Save
+            </button>
+          </div>
         </div>
       ) : (
         <div className="gold-sh flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -223,7 +234,7 @@ export function StyleStudio({
               Live App &amp; Profile Cosmetics
             </div>
             <p className="text-xs text-[#b7afa0] mt-0.5">
-              Picking a Profile Theme transforms buttons &amp; accents across the whole app, plus your public Profile &amp; Leaderboard flair.
+              Picking a Profile Theme transforms buttons, progress bars &amp; accents across the whole app, plus your public Profile &amp; Leaderboard flair.
             </p>
           </div>
           <div className="flex items-center gap-2.5 shrink-0">
@@ -247,14 +258,14 @@ export function StyleStudio({
         </div>
       )}
 
-      {/* Live Preview Card */}
+      {/* Live Preview Card + Theme-Reactive Progress Bar */}
       <section aria-labelledby="style-preview-heading" className="space-y-3">
         <div className="flex items-center justify-between gap-2">
           <h2 id="style-preview-heading" className="text-xs font-bold uppercase tracking-[0.14em] text-[var(--muted)]">
             Live Profile Preview
           </h2>
-          <span className="text-xs text-[var(--muted)]">
-            {canEdit ? 'Interactive Premium Preview' : 'Sample Preview (Upgrade to Equip)'}
+          <span className="text-xs text-[var(--gold-ink)] font-semibold">
+            {canEdit ? 'Interactive Premium Preview' : 'Interactive Sandbox (Upgrade to Save)'}
           </span>
         </div>
 
@@ -282,6 +293,18 @@ export function StyleStudio({
             { label: 'PvP Record', value: `${state.wins}W / ${state.losses}L` },
           ]}
         />
+
+        <div className="rounded-2xl bg-[var(--card)] border border-[var(--border-soft)] p-3.5 space-y-2">
+          <div className="flex items-center justify-between text-xs tabular-nums">
+            <span className="font-bold text-[var(--gold-ink)]">
+              Theme-Reactive Progress &amp; Navigation Accent
+            </span>
+            <span className="text-[var(--muted)]">Active Theme: {draft.profileThemeId}</span>
+          </div>
+          <div className="h-2.5 theme-progress-track">
+            <div className="theme-progress-fill" style={{ width: '74%' }} />
+          </div>
+        </div>
       </section>
 
       {/* Profile Theme + Status Bubble & Avatar Emblem */}
@@ -335,12 +358,11 @@ export function StyleStudio({
           <input
             type="text"
             maxLength={60}
-            disabled={!canEdit}
             value={draft.statusBubble}
             onChange={(e) => setDraft((prev) => ({ ...prev, statusBubble: e.target.value }))}
             placeholder="Moonlit thoughts, grinding Tower Floor 40..."
             aria-label="Status bubble message"
-            className="w-full px-3.5 py-2 rounded-xl bg-[var(--panel)] border border-[var(--border-soft)] text-xs text-[var(--ink)] disabled:opacity-55"
+            className="w-full px-3.5 py-2 rounded-xl bg-[var(--panel)] border border-[var(--border-soft)] text-xs text-[var(--ink)]"
           />
 
           <div className="flex flex-wrap gap-2">
@@ -350,10 +372,9 @@ export function StyleStudio({
                 <button
                   key={d.id}
                   type="button"
-                  disabled={!canEdit}
                   aria-pressed={active}
                   onClick={() => setDraft((prev) => ({ ...prev, avatarDeco: d.id }))}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold cursor-pointer border disabled:opacity-55 ${
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold cursor-pointer border ${
                     active
                       ? 'gold-fill border-transparent'
                       : 'bg-[var(--surface)] border-[var(--border-soft)] text-[var(--ink)] hover:border-[var(--gold2)]/60'

@@ -5,12 +5,15 @@ import {
   filterShopItems,
   type PlayerState,
 } from '../engine/gameRules';
+import { FadeUp } from './FadeUp';
 import { GoldIcon, ShopHeroBackdrop, ShopItemArtwork } from './Icons';
 
 interface ShopViewProps {
   state: PlayerState;
   items: ShopEntry[];
   loading: boolean;
+  initialItemId?: string | null;
+  onSelectItemChange?: (itemId: string | null) => void;
   onRefresh: () => void;
   onBuyItem: (item: ShopEntry) => Promise<void>;
   onRequireLogin: () => void;
@@ -24,6 +27,8 @@ export function ShopView({
   state,
   items,
   loading,
+  initialItemId = null,
+  onSelectItemChange,
   onRefresh,
   onBuyItem,
   onRequireLogin,
@@ -36,6 +41,22 @@ export function ShopView({
   const [selectedItem, setSelectedItem] = useState<ShopEntry | null>(null);
   const [buyingIds, setBuyingIds] = useState<Set<string>>(() => new Set());
   const dialogRef = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    if (!initialItemId) {
+      if (selectedItem) setSelectedItem(null);
+      return;
+    }
+    const match = items.find((it) => it.id === initialItemId);
+    if (match && selectedItem?.id !== match.id) {
+      setSelectedItem(match);
+    }
+  }, [initialItemId, items]);
+
+  const openItemModal = (item: ShopEntry | null) => {
+    setSelectedItem(item);
+    onSelectItemChange?.(item?.id ?? null);
+  };
 
   const shelves = useMemo(() => {
     const map = new Map<string, { key: string; label: string; count: number }>();
@@ -67,7 +88,7 @@ export function ShopView({
 
   const handleBuy = async (item: ShopEntry) => {
     if (!state.signedIn) {
-      setSelectedItem(null);
+      openItemModal(null);
       onRequireLogin();
       return;
     }
@@ -75,7 +96,7 @@ export function ShopView({
     setBuyingIds((prev) => new Set(prev).add(item.id));
     try {
       await onBuyItem(item);
-      setSelectedItem(null);
+      openItemModal(null);
     } finally {
       setBuyingIds((prev) => {
         const next = new Set(prev);
@@ -88,101 +109,78 @@ export function ShopView({
   const totalOwnedCount = state.inventory.reduce((acc, s) => acc + s.qty, 0);
 
   return (
-    <div className="space-y-5 pb-6">
-      {/* Engraved Full-Bleed Shop Hero */}
+    <div className="space-y-6 pb-6">
+      {/* Structured Full-Bleed Shop Hero */}
       <section
         aria-label="Game Shop"
-        className="relative w-full overflow-hidden pt-5 sm:pt-7 pb-7 sm:pb-9 min-h-[210px] sm:min-h-[250px] flex flex-col justify-between"
+        className="relative w-full overflow-hidden pt-10 sm:pt-14 pb-7 sm:pb-9 min-h-[260px] sm:min-h-[320px] flex items-end border-b border-white/[0.07]"
       >
         <ShopHeroBackdrop />
 
-        <div className="relative z-10 w-full max-w-6xl mx-auto px-4 sm:px-6 flex-1 flex flex-col justify-between gap-6">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <button
-              type="button"
-              onClick={onBack}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-black/55 hover:bg-black/75 backdrop-blur-md border border-white/15 text-xs font-bold text-white cursor-pointer transition-colors shrink-0"
-            >
-              <GoldIcon name="back" className="w-4 h-4 text-[var(--gold1)]" />
-              Back
-            </button>
-
-            <div className="flex flex-wrap items-center gap-2.5">
-              {onOpenPremium && (
-                <button
-                  type="button"
-                  onClick={onOpenPremium}
-                  className="btn-outline-gold px-3.5 py-1.5 text-xs cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap bg-black/45 backdrop-blur-md"
-                >
-                  <GoldIcon name="crown" className="w-3.5 h-3.5" />
-                  Premium Plans
-                </button>
-              )}
-              {state.signedIn ? (
-                <div className="inline-flex items-center gap-2.5 sm:gap-3 px-3 sm:px-3.5 py-1.5 rounded-full bg-black/50 backdrop-blur-md border border-white/10 text-xs sm:text-sm font-bold tabular-nums whitespace-nowrap shrink-0">
-                  <span className="text-[var(--gold1)] inline-flex items-center gap-1.5">
-                    <GoldIcon name="gem" className="w-3.5 h-3.5" />
-                    {state.gems.toLocaleString('en-US')} Gems
-                  </span>
-                  <span className="text-white/40" aria-hidden="true">
-                    ·
-                  </span>
-                  <span className="text-white inline-flex items-center gap-1.5">
-                    <GoldIcon name="coin" className="w-3.5 h-3.5 text-[var(--gold1)]" />
-                    {state.solars.toLocaleString('en-US')} Solars
-                  </span>
-                  <span className="text-white/40 hidden sm:inline" aria-hidden="true">
-                    ·
-                  </span>
-                  <span className="text-white/75 hidden sm:inline">Bag ({totalOwnedCount})</span>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={onRequireLogin}
-                  className="btn-gold px-4 py-1.5 text-xs cursor-pointer whitespace-nowrap"
-                >
-                  Sign in to buy
-                </button>
-              )}
-            </div>
-          </div>
-
-          <div className="max-w-lg space-y-1">
-            <span className="text-[11px] font-bold uppercase tracking-[0.16em] text-[var(--gold1)]">
+        <div className="relative z-10 w-full max-w-6xl mx-auto px-4 sm:px-6 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+          <FadeUp immediate index={0} className="max-w-lg space-y-1.5">
+            <span className="text-[11px] font-bold uppercase tracking-[0.16em] text-[var(--gold1)] drop-shadow-[0_1px_6px_rgba(0,0,0,0.85)]">
               Armory, Potions &amp; Relics
             </span>
-            <h1 className="text-3xl sm:text-5xl font-extrabold tracking-tight text-white drop-shadow-[0_2px_16px_rgba(0,0,0,0.9)]">
+            <h1 className="text-3xl sm:text-5xl font-extrabold tracking-tight text-white drop-shadow-[0_2px_16px_rgba(0,0,0,0.92)]">
               Game Shop
             </h1>
-            <p className="text-xs sm:text-sm text-white/80 tabular-nums drop-shadow-[0_1px_10px_rgba(0,0,0,0.85)]">
+            <p className="text-xs sm:text-sm text-white/85 tabular-nums drop-shadow-[0_1px_10px_rgba(0,0,0,0.85)]">
               {items.length > 0
                 ? `${items.length} live items across ${shelves.length} shelves`
                 : 'Live catalog from Astral Bot'}
             </p>
-          </div>
+          </FadeUp>
+
+          <FadeUp immediate index={1} className="flex flex-wrap items-center gap-2.5 shrink-0">
+            {state.signedIn && (
+              <div className="inline-flex items-center gap-3 px-3.5 py-2 rounded-xl bg-black/65 backdrop-blur-md border border-white/12 text-xs font-bold tabular-nums">
+                <span className="text-[var(--gold1)] inline-flex items-center gap-1">
+                  <GoldIcon name="gem" className="w-3.5 h-3.5" />
+                  {state.gems.toLocaleString('en-US')}
+                </span>
+                <span className="text-white/30" aria-hidden="true">·</span>
+                <span className="text-white inline-flex items-center gap-1">
+                  <GoldIcon name="coin" className="w-3.5 h-3.5 text-[var(--gold1)]" />
+                  {state.solars.toLocaleString('en-US')}
+                </span>
+                <span className="text-white/30 hidden sm:inline" aria-hidden="true">·</span>
+                <span className="text-white/75 hidden sm:inline">Bag {totalOwnedCount}</span>
+              </div>
+            )}
+            {onOpenPremium && (
+              <button
+                type="button"
+                onClick={onOpenPremium}
+                className="px-3.5 py-2 rounded-xl bg-black/65 hover:bg-black/85 backdrop-blur-md border border-[var(--gold2)]/40 text-xs font-bold text-[var(--gold1)] cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+              >
+                <GoldIcon name="crown" className="w-3.5 h-3.5" />
+                <span>Premium Plans</span>
+              </button>
+            )}
+          </FadeUp>
         </div>
       </section>
 
-      {/* Search & Shelf Tabs */}
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 space-y-5">
-      <div className="space-y-3">
-        <div className="flex flex-col sm:flex-row sm:items-center gap-3">
-          <div className="relative flex-1 min-w-[200px]">
-            <label htmlFor="shop-search" className="sr-only">
-              Search shop items
-            </label>
+      {/* Search & Shelf Filter Bar */}
+      <FadeUp index={1} className="max-w-6xl mx-auto px-4 sm:px-6 space-y-5">
+        <div className="space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+            <div className="relative flex-1 min-w-[200px]">
+              <label htmlFor="shop-search" className="sr-only">
+                Search shop items
+              </label>
               <input
                 id="shop-search"
                 type="search"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search weapons, armor, potions, relics, tools..."
-                className="w-full px-4 py-2.5 rounded-full bg-[var(--card)] text-sm text-[var(--ink)] placeholder:text-[var(--muted)] border border-[var(--border-soft)]"
+                className="w-full px-4 py-2.5 rounded-xl bg-[var(--card)] text-sm text-[var(--ink)] placeholder:text-[var(--muted)] border border-[var(--border-soft)]"
               />
             </div>
 
-            <div className="flex items-center gap-2 overflow-x-auto pb-1 sm:pb-0">
+            <div className="flex items-center gap-2 shrink-0">
               <label htmlFor="shop-rarity-select" className="sr-only">
                 Filter by rarity
               </label>
@@ -190,7 +188,7 @@ export function ShopView({
                 id="shop-rarity-select"
                 value={rarityFilter}
                 onChange={(e) => setRarityFilter(e.target.value)}
-                className="px-3.5 py-2 rounded-full bg-[var(--card)] border border-[var(--border-soft)] text-xs font-bold text-[var(--ink)] capitalize cursor-pointer"
+                className="px-3.5 py-2.5 rounded-xl bg-[var(--card)] border border-[var(--border-soft)] text-xs font-bold text-[var(--ink)] capitalize cursor-pointer"
               >
                 {RARITY_FILTERS.map((r) => (
                   <option key={r} value={r} className="capitalize">
@@ -206,7 +204,7 @@ export function ShopView({
               type="button"
               aria-pressed={shelfKey === 'all'}
               onClick={() => setShelfKey('all')}
-              className={`px-4 py-2 rounded-full text-xs font-bold cursor-pointer transition-colors whitespace-nowrap shrink-0 tabular-nums ${
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer transition-colors whitespace-nowrap shrink-0 tabular-nums ${
                 shelfKey === 'all'
                   ? 'gold-fill'
                   : 'bg-[var(--card)] text-[var(--muted)] hover:text-[var(--ink)] border border-[var(--border-soft)]'
@@ -220,7 +218,7 @@ export function ShopView({
                 type="button"
                 aria-pressed={shelfKey === s.key}
                 onClick={() => setShelfKey(s.key)}
-                className={`px-4 py-2 rounded-full text-xs font-bold cursor-pointer transition-colors whitespace-nowrap shrink-0 tabular-nums ${
+                className={`px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer transition-colors whitespace-nowrap shrink-0 tabular-nums ${
                   shelfKey === s.key
                     ? 'gold-fill'
                     : 'bg-[var(--card)] text-[var(--muted)] hover:text-[var(--ink)] border border-[var(--border-soft)]'
@@ -286,7 +284,7 @@ export function ShopView({
               >
                 <button
                   type="button"
-                  onClick={() => setSelectedItem(item)}
+                  onClick={() => openItemModal(item)}
                   className="text-left space-y-3 cursor-pointer flex-1 flex flex-col"
                 >
                   <div className="flex items-start justify-between gap-2 min-h-[20px] w-full">
@@ -357,13 +355,13 @@ export function ShopView({
       {/* Item Detail Modal */}
       <dialog
         ref={dialogRef}
-        className="gold-dialog"
+        className="gold-dialog gold-sheet-dialog"
         onClick={(e) => {
-          if (e.target === dialogRef.current) setSelectedItem(null);
+          if (e.target === dialogRef.current) openItemModal(null);
         }}
         onCancel={(e) => {
           e.preventDefault();
-          setSelectedItem(null);
+          openItemModal(null);
         }}
       >
         {selectedItem && (
@@ -378,7 +376,7 @@ export function ShopView({
               </div>
               <button
                 type="button"
-                onClick={() => setSelectedItem(null)}
+                onClick={() => openItemModal(null)}
                 aria-label="Close item details"
                 className="w-8 h-8 rounded-full bg-white/5 hover:bg-white/10 flex items-center justify-center cursor-pointer shrink-0"
               >
@@ -444,7 +442,7 @@ export function ShopView({
           </div>
         )}
       </dialog>
-      </div>
+      </FadeUp>
     </div>
   );
 }

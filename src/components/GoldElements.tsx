@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   getContainerShapeById,
   getNameStyleById,
@@ -191,6 +191,10 @@ export function GoldProfileCard({
   engraved = false,
 }: GoldProfileCardProps) {
   const [bannerErr, setBannerErr] = useState(false);
+
+  useEffect(() => {
+    setBannerErr(false);
+  }, [bannerUrl]);
 
   const roleInput = {
     role,

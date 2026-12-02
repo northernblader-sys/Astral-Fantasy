@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import type { User } from 'firebase/auth';
 import {
   BANNER_PRESETS,
   PFP_PRESETS,
@@ -17,15 +18,28 @@ import {
   ARMOR_SET_SLOTS,
   canDropItemOnSlot,
   computeEquipStatDelta,
+  getInventoryItemKey,
   isSafeImageUrl,
   normalizeEquipSlot,
   resolveInventoryStackWithCatalog,
   sumEquippedStatBonuses,
+  type ChatModerationLevel,
+  type ChatVisualStyle,
   type DisplayTheme,
   type InventoryStack,
   type PlayerSettings,
   type PlayerState,
 } from '../engine/gameRules';
+import {
+  unblockPlayerInFirestore,
+  type BlockedUserEntry,
+} from '../services/chatService';
+import {
+  dispatchSystemNotification,
+  getNotificationPermissionState,
+  requestSystemNotificationPermission,
+} from '../services/notificationService';
+import { FadeUp } from './FadeUp';
 import { GoldProfileCard } from './GoldElements';
 import { GoldIcon, PlayerAvatarImg, ShopItemArtwork } from './Icons';
 import { LoginView } from './LoginView';
@@ -39,7 +53,10 @@ interface ProfileViewProps {
   meta?: BotMetaInfo;
   rankings?: Record<string, { position: number; of: number }>;
   shopItems?: ShopEntry[];
+  chestItems?: InventoryStack[];
   playerStyles: Record<string, PlayerCosmetics>;
+  firebaseUser?: User | null;
+  blockedUsers?: BlockedUserEntry[];
   subTab: ProfileSubTab;
   onChangeSubTab: (tab: ProfileSubTab) => void;
   onPreviewThemeChange?: (theme: ProfileThemeId | null) => void;
@@ -50,10 +67,16 @@ interface ProfileViewProps {
   onSaveCosmetics: (next: PlayerCosmetics) => Promise<void>;
   onResetCosmetics: () => Promise<void>;
   onOpenPremium: () => void;
+  onOpenLogin?: () => void;
   onOpenShop?: () => void;
   onEquipItem: (stack: InventoryStack, slotOverride?: string) => Promise<void>;
   onUnequipSlot: (slot: string) => Promise<void>;
   onUseItem: (stack: InventoryStack) => Promise<void>;
+  onTransferAdventureBox?: (
+    direction: 'to_chest' | 'to_bag',
+    item: InventoryStack,
+    qty: number
+  ) => Promise<void>;
   onLogout: () => Promise<void>;
   onBack: () => void;
   onToast: (msg: string) => void;
@@ -75,7 +98,10 @@ export function ProfileView({
   meta,
   rankings,
   shopItems = [],
+  chestItems = [],
   playerStyles,
+  firebaseUser,
+  blockedUsers = [],
   subTab,
   onChangeSubTab,
   onPreviewThemeChange,
@@ -86,10 +112,12 @@ export function ProfileView({
   onSaveCosmetics,
   onResetCosmetics,
   onOpenPremium,
+  onOpenLogin,
   onOpenShop,
   onEquipItem,
   onUnequipSlot,
   onUseItem,
+  onTransferAdventureBox,
   onLogout,
   onBack,
   onToast,
@@ -99,20 +127,47 @@ export function ProfileView({
   const [pfpDraft, setPfpDraft] = useState('');
   const [bannerDraft, setBannerDraft] = useState('');
   const [busyAction, setBusyAction] = useState(false);
+  const [savingProfileText, setSavingProfileText] = useState(false);
   const [busyKeys, setBusyKeys] = useState<Set<string>>(() => new Set());
   const [invFilter, setInvFilter] = useState<InventoryFilter>('all');
   const [slotFilter, setSlotFilter] = useState<string | null>(null);
   const [pickerSlot, setPickerSlot] = useState<string | null>(null);
   const slotPickerDialogRef = useRef<HTMLDialogElement>(null);
+  const [adventureBoxOpen, setAdventureBoxOpen] = useState(false);
+  const adventureBoxDialogRef = useRef<HTMLDialogElement>(null);
+  const [boxDragItem, setBoxDragItem] = useState<{
+    source: 'bag' | 'chest';
+    item: InventoryStack;
+  } | null>(null);
+  const [bagBoxDropActive, setBagBoxDropActive] = useState(false);
+  const [chestBoxDropActive, setChestBoxDropActive] = useState(false);
+  const [boxBusyKey, setBoxBusyKey] = useState<string | null>(null);
   const [draggingBagItem, setDraggingBagItem] = useState<InventoryStack | null>(null);
+  const [hoveredBagItem, setHoveredBagItem] = useState<InventoryStack | null>(null);
   const [draggingEquippedSlot, setDraggingEquippedSlot] = useState<string | null>(null);
   const [hoveredDropSlot, setHoveredDropSlot] = useState<string | null>(null);
   const [hoveredBagDrop, setHoveredBagDrop] = useState(false);
+  const [notifPerm, setNotifPerm] = useState(() => getNotificationPermissionState());
+  const [unblockingUid, setUnblockingUid] = useState<string | null>(null);
 
   const enrichedInventory = useMemo(
     () => state.inventory.map((st) => resolveInventoryStackWithCatalog(st, shopItems)),
     [state.inventory, shopItems]
   );
+
+  const enrichedChest = useMemo(
+    () => chestItems.map((st) => resolveInventoryStackWithCatalog(st, shopItems)),
+    [chestItems, shopItems]
+  );
+
+  const raritySummary = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const item of [...enrichedInventory, ...enrichedChest]) {
+      const r = (item.rarity || 'common').toLowerCase();
+      counts[r] = (counts[r] ?? 0) + Math.max(1, item.qty);
+    }
+    return counts;
+  }, [enrichedChest, enrichedInventory]);
 
   const armorSlotKeys = useMemo(() => {
     const keys: string[] = [...ARMOR_SET_SLOTS];
@@ -142,7 +197,71 @@ export function ProfileView({
     }
   }, [pickerSlot]);
 
+  useEffect(() => {
+    const dlg = adventureBoxDialogRef.current;
+    if (!dlg) return;
+    if (adventureBoxOpen) {
+      if (!dlg.open) dlg.showModal();
+    } else if (dlg.open) {
+      dlg.close();
+    }
+  }, [adventureBoxOpen]);
+
   if (!state.signedIn) {
+    if (subTab === 'style') {
+      return (
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-5 pb-8 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={onBack}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--surface)] hover:bg-[var(--card-hover)] border border-[var(--border-soft)] text-xs font-bold text-[var(--ink)] cursor-pointer transition-colors"
+              >
+                <GoldIcon name="back" className="w-3.5 h-3.5 text-[var(--gold-ink)]" />
+                Back
+              </button>
+              <span className="px-3 py-1 rounded-full bg-[var(--surface)] border border-[var(--gold2)]/35 text-[11px] font-bold text-[var(--gold-ink)]">
+                Try Style Studio · Live Preview
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2">
+              {onOpenLogin && (
+                <button
+                  type="button"
+                  onClick={onOpenLogin}
+                  className="btn-outline-gold px-3.5 py-1.5 text-xs cursor-pointer whitespace-nowrap"
+                >
+                  Sign in to Sync
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onOpenPremium}
+                className="btn-gold px-4 py-1.5 text-xs cursor-pointer whitespace-nowrap"
+              >
+                Premium Plans
+              </button>
+            </div>
+          </div>
+
+          <StyleStudio
+            state={state}
+            rankings={rankings}
+            isTopTen={false}
+            savedCosmetics={undefined}
+            onSaveCosmetics={onSaveCosmetics}
+            onResetCosmetics={onResetCosmetics}
+            onPreviewThemeChange={onPreviewThemeChange}
+            onOpenPremium={onOpenPremium}
+            onOpenLogin={onOpenLogin}
+            onToast={onToast}
+          />
+        </div>
+      );
+    }
+
     return (
       <LoginView
         botApiUrl={state.settings.botApiUrl}
@@ -256,56 +375,41 @@ export function ProfileView({
   );
 
   const topControls = (overBanner: boolean) => (
-    <div className="flex items-center justify-between gap-1.5 sm:gap-2.5">
-      <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
-        <button
-          type="button"
-          onClick={onBack}
-          className={`inline-flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full text-[11px] sm:text-xs font-bold cursor-pointer transition-colors shrink-0 ${
-            overBanner
-              ? 'bg-black/55 hover:bg-black/75 backdrop-blur-md border border-white/15 text-white'
-              : 'bg-[var(--surface)] hover:bg-[var(--card-hover)] border border-[var(--border-soft)] text-[var(--ink)]'
-          }`}
-        >
-          <GoldIcon name="back" className="w-3.5 h-3.5 text-[var(--gold-ink)]" />
-          <span className="hidden sm:inline">Back</span>
-        </button>
-
-        <div
-          className={`inline-flex p-0.5 sm:p-1 rounded-full shrink-0 ${
-            overBanner
-              ? 'bg-black/55 backdrop-blur-md border border-white/15'
-              : 'bg-[var(--surface)] border border-[var(--border-soft)]'
-          }`}
-          role="tablist"
-          aria-label="Profile sections"
-        >
-          {(['overview', 'style', 'settings'] as const).map((t) => (
-            <button
-              key={t}
-              type="button"
-              role="tab"
-              aria-selected={subTab === t}
-              onClick={() => onChangeSubTab(t)}
-              className={`px-2.5 sm:px-4 py-1 rounded-full text-[11px] sm:text-xs font-bold capitalize cursor-pointer transition-colors whitespace-nowrap ${
-                subTab === t
-                  ? 'gold-fill'
-                  : overBanner
-                    ? 'text-white/80 hover:text-white'
-                    : 'text-[var(--muted)] hover:text-[var(--ink)]'
-              }`}
-            >
-              {t}
-            </button>
-          ))}
-        </div>
+    <div className="flex items-center justify-between gap-2 sm:gap-3">
+      <div
+        className={`inline-flex p-1 rounded-xl shrink-0 ${
+          overBanner
+            ? 'bg-black/60 backdrop-blur-md border border-white/12'
+            : 'bg-[var(--surface)] border border-[var(--border-soft)]'
+        }`}
+        role="tablist"
+        aria-label="Profile sections"
+      >
+        {(['overview', 'style', 'settings'] as const).map((t) => (
+          <button
+            key={t}
+            type="button"
+            role="tab"
+            aria-selected={subTab === t}
+            onClick={() => onChangeSubTab(t)}
+            className={`px-3 sm:px-4 py-1.5 rounded-lg text-xs font-bold capitalize cursor-pointer transition-colors whitespace-nowrap ${
+              subTab === t
+                ? 'gold-fill'
+                : overBanner
+                  ? 'text-white/80 hover:text-white'
+                  : 'text-[var(--muted)] hover:text-[var(--ink)]'
+            }`}
+          >
+            {t}
+          </button>
+        ))}
       </div>
 
       <button
         type="button"
         onClick={onOpenPremium}
-        className={`btn-outline-gold px-2.5 sm:px-3 py-1.5 text-[11px] sm:text-xs cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
-          overBanner ? 'bg-black/45 backdrop-blur-md' : ''
+        className={`btn-outline-gold px-3 py-1.5 text-xs cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded-xl ${
+          overBanner ? 'bg-black/55 backdrop-blur-md' : ''
         }`}
       >
         <GoldIcon name="crown" className="w-3.5 h-3.5" />
@@ -375,7 +479,7 @@ export function ProfileView({
             }
           />
 
-          <div className="max-w-6xl mx-auto px-4 sm:px-6 space-y-5">
+          <FadeUp index={1} className="max-w-6xl mx-auto px-4 sm:px-6 space-y-5">
             {/* XP + Base Stats */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
               <div className="rounded-2xl bg-[var(--card)]/70 backdrop-blur-sm border border-[var(--border-soft)] p-4 space-y-3 tabular-nums">
@@ -386,10 +490,10 @@ export function ProfileView({
                   {state.xpForLevel.toLocaleString('en-US')}
                 </span>
               </div>
-              <div className="h-2 rounded-full bg-[var(--surface)] overflow-hidden">
+              <div className="h-2.5 theme-progress-track">
                 <div
-                  className="h-full rounded-full"
-                  style={{ width: `${xpPct}%`, background: 'var(--gold-grad)' }}
+                  className="theme-progress-fill"
+                  style={{ width: `${xpPct}%` }}
                 />
               </div>
               <div className="flex items-center justify-between text-xs text-[var(--muted)] pt-1">
@@ -482,16 +586,17 @@ export function ProfileView({
                 const eq = eqRaw ? resolveInventoryStackWithCatalog(eqRaw, shopItems) : null;
                 const unequipKey = `unequip:${slot}`;
                 const metaSlot = SLOT_META[slot] ?? { label: slot, icon: 'shield' as const };
-                const dragCheck = draggingBagItem
-                  ? canDropItemOnSlot(draggingBagItem, slot, shopItems)
+                const activeCompareItem = draggingBagItem ?? hoveredBagItem;
+                const dragCheck = activeCompareItem
+                  ? canDropItemOnSlot(activeCompareItem, slot, shopItems)
                   : null;
                 const isCompatibleTarget = Boolean(dragCheck?.allowed);
                 const isIncompatibleTarget = Boolean(draggingBagItem && !dragCheck?.allowed);
                 const isHoveringThis = hoveredDropSlot === slot;
                 const isSelectedSlotFilter = slotFilter === slot;
                 const dragDeltas =
-                  isCompatibleTarget && draggingBagItem
-                    ? computeEquipStatDelta(draggingBagItem, eq).filter((d) => d.delta !== 0).slice(0, 3)
+                  isCompatibleTarget && activeCompareItem
+                    ? computeEquipStatDelta(activeCompareItem, eq).filter((d) => d.delta !== 0).slice(0, 3)
                     : [];
 
                 return (
@@ -643,7 +748,7 @@ export function ProfileView({
             </div>
           </section>
 
-          {/* Live Inventory Bag (Draggable into Armor Set + Drop target to Unequip) */}
+          {/* Engraved + Frosted Glass Inventory Summary -> Launches Interactive Adventure Box */}
           <section
             aria-labelledby="profile-bag-heading"
             onDragOver={(e) => {
@@ -663,234 +768,513 @@ export function ProfileView({
                 await handleItemAction(`unequip:${slotToRemove}`, () => onUnequipSlot(slotToRemove));
               }
             }}
-            className={`space-y-3 rounded-2xl transition-colors ${
+            className={`rounded-3xl border backdrop-blur-md transition-all p-5 sm:p-6 ${
               draggingEquippedSlot
                 ? hoveredBagDrop
-                  ? 'p-3 border-2 border-dashed border-[var(--gold1)] bg-[var(--gold2)]/10'
-                  : 'p-3 border-2 border-dashed border-[var(--gold2)]/50 bg-[var(--gold2)]/5'
-                : ''
+                  ? 'border-2 border-dashed border-[var(--gold1)] bg-[var(--gold2)]/12'
+                  : 'border-2 border-dashed border-[var(--gold2)]/60 bg-white/[0.04]'
+                : 'bg-[#09090d]/85 border-white/[0.08]'
             }`}
           >
-            <div className="flex flex-wrap items-center justify-between gap-2.5">
-              <div className="flex items-center gap-2">
-                <h2
-                  id="profile-bag-heading"
-                  className="text-xs font-bold uppercase tracking-[0.14em] text-[var(--muted)]"
-                >
-                  Inventory ({enrichedInventory.length})
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div className="space-y-1.5 min-w-0">
+                <div className="text-[10px] font-extrabold uppercase tracking-[0.16em] text-[var(--gold1)]">
+                  Hunter Armory &amp; Storage
+                </div>
+                <h2 id="profile-bag-heading" className="text-lg sm:text-xl font-extrabold text-white">
+                  Inventory Summary
                 </h2>
-                {slotFilter && (
-                  <button
-                    type="button"
-                    onClick={() => setSlotFilter(null)}
-                    className="px-2.5 py-0.5 rounded-full gold-fill text-[10px] font-extrabold cursor-pointer"
-                  >
-                    Slot: {SLOT_META[slotFilter]?.label ?? slotFilter} ✕
-                  </button>
-                )}
+                <p className="text-xs text-white/55">
+                  {enrichedInventory.reduce((acc, i) => acc + Math.max(1, i.qty), 0).toLocaleString('en-US')} items in Bag ·{' '}
+                  {enrichedChest.reduce((acc, i) => acc + Math.max(1, i.qty), 0).toLocaleString('en-US')} stored in Adventure Chest
+                </p>
               </div>
 
-              {enrichedInventory.length > 0 && (
-                <div className="inline-flex max-w-full overflow-x-auto no-scrollbar items-center gap-1 p-1 rounded-full bg-[var(--surface)] border border-[var(--border-soft)]">
-                  {(
-                    [
-                      ['all', 'All'],
-                      ['armor', 'Armor Set'],
-                      ['weapons', 'Weapons'],
-                      ['consumables', 'Potions'],
-                    ] as const
-                  ).map(([id, label]) => (
-                    <button
-                      key={id}
-                      type="button"
-                      onClick={() => {
-                        setInvFilter(id);
-                        setSlotFilter(null);
-                      }}
-                      className={`px-2.5 sm:px-3 py-1 rounded-full text-[11px] font-bold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
-                        invFilter === id && !slotFilter
-                          ? 'gold-fill'
-                          : 'text-[var(--muted)] hover:text-[var(--ink)]'
-                      }`}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-              )}
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {onOpenShop && (
+                  <button
+                    type="button"
+                    onClick={onOpenShop}
+                    className="px-3.5 py-2 rounded-xl bg-white/[0.05] hover:bg-white/[0.09] border border-white/[0.09] text-xs font-semibold text-white/80 cursor-pointer transition-colors"
+                  >
+                    Shop
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setAdventureBoxOpen(true)}
+                  className="btn-gold px-4 py-2 text-xs cursor-pointer inline-flex items-center gap-1.5"
+                >
+                  <GoldIcon name="gem" className="w-3.5 h-3.5" />
+                  Open Adventure Box
+                </button>
+              </div>
             </div>
 
-            {(() => {
-              const filteredInventory = enrichedInventory.filter((stack) => {
-                const slotNorm = normalizeEquipSlot(stack.slot, stack.type);
-                if (slotFilter) {
-                  return slotNorm === slotFilter;
-                }
-                if (invFilter === 'armor') {
-                  return slotNorm === 'helmet' || slotNorm === 'chestplate' || slotNorm === 'boots' || slotNorm === 'offhand';
-                }
-                if (invFilter === 'weapons') {
-                  return slotNorm === 'weapon' || slotNorm === 'tool';
-                }
-                if (invFilter === 'consumables') {
-                  return !slotNorm;
-                }
-                return true;
-              });
+            {/* Rarity & Category Summary Metrics */}
+            <div className="mt-4 grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              <div className="rounded-2xl bg-[#050507]/85 border border-white/[0.06] px-3.5 py-2.5">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-white/45">Bag Stacks</div>
+                <div className="text-base font-extrabold text-white tabular-nums mt-0.5">
+                  {enrichedInventory.length}
+                </div>
+              </div>
+              <div className="rounded-2xl bg-[#050507]/85 border border-white/[0.06] px-3.5 py-2.5">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-white/45">Adventure Chest</div>
+                <div className="text-base font-extrabold text-[var(--gold1)] tabular-nums mt-0.5">
+                  {enrichedChest.length}
+                </div>
+              </div>
+              <div className="rounded-2xl bg-[#050507]/85 border border-white/[0.06] px-3.5 py-2.5">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-white/45">Mythic / Leg.</div>
+                <div className="text-base font-extrabold text-white tabular-nums mt-0.5">
+                  {(raritySummary.mythic ?? 0) + (raritySummary.legendary ?? 0) + (raritySummary.divine ?? 0)}
+                </div>
+              </div>
+              <div className="rounded-2xl bg-[#050507]/85 border border-white/[0.06] px-3.5 py-2.5">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-white/45">Equipped Slots</div>
+                <div className="text-base font-extrabold text-white tabular-nums mt-0.5">
+                  {Object.values(state.equippedGear).filter(Boolean).length} / {armorSlotKeys.length}
+                </div>
+              </div>
+            </div>
 
-              if (enrichedInventory.length === 0) {
-                return (
-                  <div className="py-7 px-4 rounded-2xl bg-[var(--card)] border border-[var(--border-soft)] text-center space-y-3">
-                    <p className="text-sm text-[var(--muted)]">
-                      Your inventory bag is empty. Visit the Game Shop to buy armor, weapons, or potions to drag into your Armor Set.
-                    </p>
-                    {onOpenShop && (
-                      <button
-                        type="button"
-                        onClick={onOpenShop}
-                        className="btn-outline-gold px-4 py-1.5 text-xs cursor-pointer"
-                      >
-                        Browse Armory &amp; Shop →
-                      </button>
-                    )}
-                  </div>
-                );
-              }
-
-              if (filteredInventory.length === 0) {
-                return (
-                  <div className="py-6 px-4 rounded-2xl bg-[var(--card)] border border-[var(--border-soft)] text-center space-y-2">
-                    <p className="text-xs text-[var(--muted)]">
-                      No matching items in your inventory for this filter.
-                    </p>
+            {/* Compact Thumbnail Strip Preview */}
+            {enrichedInventory.length > 0 || enrichedChest.length > 0 ? (
+              <div className="mt-4 pt-4 border-t border-white/[0.06] flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  {enrichedInventory.slice(0, 6).map((stack, i) => (
+                    <button
+                      key={`${stack.instanceId ?? stack.id}_${i}`}
+                      type="button"
+                      onClick={() => setAdventureBoxOpen(true)}
+                      title={`${stack.name} (×${stack.qty})`}
+                      className="relative group rounded-2xl bg-[#050507] border border-white/[0.07] hover:border-[var(--gold1)]/50 p-1.5 cursor-pointer transition-colors"
+                    >
+                      <ShopItemArtwork
+                        item={{
+                          id: stack.id,
+                          name: stack.name,
+                          type: stack.type,
+                          image: stack.image,
+                          colors: RARITY_COLORS[stack.rarity] ?? RARITY_COLORS.common,
+                        }}
+                        className="w-10 h-10"
+                      />
+                      {stack.qty > 1 && (
+                        <span className="absolute -bottom-1 -right-1 px-1.5 py-0.2 rounded-full bg-[var(--gold2)] text-[#09090d] text-[9px] font-extrabold tabular-nums">
+                          {stack.qty}
+                        </span>
+                      )}
+                    </button>
+                  ))}
+                  {enrichedInventory.length > 6 && (
                     <button
                       type="button"
-                      onClick={() => {
-                        setSlotFilter(null);
-                        setInvFilter('all');
-                      }}
-                      className="btn-outline-gold px-3.5 py-1 text-[11px] cursor-pointer"
+                      onClick={() => setAdventureBoxOpen(true)}
+                      className="h-12 px-3 rounded-2xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-xs font-bold text-white/70 cursor-pointer"
                     >
-                      Show All Items
+                      +{enrichedInventory.length - 6} more
                     </button>
-                  </div>
-                );
-              }
+                  )}
+                </div>
+
+                <span className="text-[11px] text-white/45">
+                  Drag items between your Bag &amp; Adventure Chest inside the Adventure Box.
+                </span>
+              </div>
+            ) : (
+              <div className="mt-4 pt-4 border-t border-white/[0.06] text-xs text-white/45">
+                Your Bag &amp; Adventure Chest are empty. Visit the Shop to pick up weapons, armor, or potions.
+              </div>
+            )}
+          </section>
+          </FadeUp>
+
+          {/* Interactive Adventure Box Modal (Bag <-> Adventure Chest Drag-and-Drop + Quick Transfers) */}
+          <dialog
+            ref={adventureBoxDialogRef}
+            aria-label="Adventure Box Inventory & Storage"
+            className="gold-dialog max-w-5xl w-[min(96vw,1040px)] bg-[#08080c]/95 backdrop-blur-xl border border-white/[0.1]"
+            onClick={(e) => {
+              if (e.target === adventureBoxDialogRef.current) setAdventureBoxOpen(false);
+            }}
+            onCancel={(e) => {
+              e.preventDefault();
+              setAdventureBoxOpen(false);
+            }}
+          >
+            {adventureBoxOpen && (() => {
+              const handleBoxMove = async (
+                direction: 'to_chest' | 'to_bag',
+                item: InventoryStack,
+                qty: number
+              ) => {
+                if (!onTransferAdventureBox) return;
+                const key = getInventoryItemKey(item);
+                setBoxBusyKey(`${direction}:${key}`);
+                try {
+                  await onTransferAdventureBox(direction, item, qty);
+                } finally {
+                  setBoxBusyKey(null);
+                }
+              };
+
+              const filterBoxList = (list: InventoryStack[]) =>
+                list.filter((stack) => {
+                  const slotNorm = normalizeEquipSlot(stack.slot, stack.type);
+                  if (slotFilter) return slotNorm === slotFilter;
+                  if (invFilter === 'armor') {
+                    return (
+                      slotNorm === 'helmet' ||
+                      slotNorm === 'chestplate' ||
+                      slotNorm === 'boots' ||
+                      slotNorm === 'offhand'
+                    );
+                  }
+                  if (invFilter === 'weapons') return slotNorm === 'weapon' || slotNorm === 'tool';
+                  if (invFilter === 'consumables') return !slotNorm;
+                  return true;
+                });
+
+              const bagList = filterBoxList(enrichedInventory);
+              const chestList = filterBoxList(enrichedChest);
 
               return (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  {filteredInventory.map((stack, idx) => {
-                    const resolvedSlot = normalizeEquipSlot(stack.slot, stack.type);
-                    const instanceKey = stack.instanceId ?? stack.id;
-                    const dragKey = `${instanceKey}_${idx}`;
-                    const equipKey = `equip:${instanceKey}`;
-                    const useKey = `use:${instanceKey}`;
-                    const canEquip = Boolean(resolvedSlot && instanceKey);
-                    const slotLabel = resolvedSlot ? SLOT_META[resolvedSlot]?.label ?? resolvedSlot : null;
+                <div className="space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <div className="text-[10px] font-extrabold uppercase tracking-[0.16em] text-[var(--gold1)]">
+                        Drag &amp; Drop Storage Vault
+                      </div>
+                      <h3 className="text-lg sm:text-xl font-extrabold text-white">
+                        Adventure Box
+                      </h3>
+                      <p className="text-xs text-white/50">
+                        Drag items between your Carried Bag and Adventure Chest, or tap transfer arrows.
+                      </p>
+                    </div>
 
-                    return (
-                      <div
-                        key={dragKey}
-                        data-inventory-item={stack.id}
-                        draggable={canEquip}
-                        onDragStart={(e) => {
-                          if (!canEquip) return;
-                          setDraggingBagItem(stack);
-                          setDraggingEquippedSlot(null);
-                          e.dataTransfer.effectAllowed = 'move';
-                          e.dataTransfer.setData(
-                            'text/plain',
-                            JSON.stringify({ kind: 'equip', key: dragKey, id: stack.id, slot: resolvedSlot })
-                          );
-                        }}
-                        onDragEnd={() => {
-                          setDraggingBagItem(null);
-                          setHoveredDropSlot(null);
-                        }}
-                        className={`rounded-2xl bg-[var(--card)]/70 border p-3.5 flex items-center justify-between gap-3 transition-colors ${
-                          canEquip
-                            ? 'border-[var(--border-soft)] hover:border-[var(--gold2)]/50 cursor-grab active:cursor-grabbing'
-                            : 'border-[var(--border-soft)]'
-                        } ${draggingBagItem?.id === stack.id && draggingBagItem?.instanceId === stack.instanceId ? 'opacity-60 border-[var(--gold1)]' : ''}`}
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <ShopItemArtwork
-                            item={{
-                              id: stack.id,
-                              name: stack.name,
-                              type: stack.type,
-                              image: stack.image,
-                              colors: RARITY_COLORS[stack.rarity] ?? RARITY_COLORS.common,
+                    <div className="flex items-center gap-2">
+                      <div className="inline-flex overflow-x-auto no-scrollbar items-center gap-1 p-1 rounded-full bg-white/[0.04] border border-white/[0.08]">
+                        {(
+                          [
+                            ['all', 'All'],
+                            ['armor', 'Armor'],
+                            ['weapons', 'Weapons'],
+                            ['consumables', 'Potions'],
+                          ] as const
+                        ).map(([id, label]) => (
+                          <button
+                            key={id}
+                            type="button"
+                            onClick={() => {
+                              setInvFilter(id);
+                              setSlotFilter(null);
                             }}
-                            className="w-12 h-12"
-                          />
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-1.5">
-                              <span className="font-bold text-sm truncate">{stack.name}</span>
-                              {stack.qty > 1 && (
-                                <span className="text-xs font-extrabold text-[var(--gold-ink)] tabular-nums shrink-0">
-                                  ×{stack.qty}
-                                </span>
-                              )}
-                            </div>
-                            <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--muted)] capitalize truncate mt-0.5">
-                              <span>{stack.rarity}</span>
-                              {slotLabel && (
-                                <span className="px-1.5 py-0 rounded bg-white/[0.06] text-[var(--gold-ink)] font-semibold">
-                                  {slotLabel}
-                                </span>
-                              )}
-                              {stack.statBonuses && (
-                                <span className="uppercase text-[10px] text-[var(--gold-ink)]">
-                                  {Object.entries(stack.statBonuses)
-                                    .filter(([, v]) => Number(v) > 0)
-                                    .slice(0, 2)
-                                    .map(([k, v]) => `+${v} ${k}`)
-                                    .join(' ')}
-                                </span>
-                              )}
-                            </div>
+                            className={`px-2.5 py-1 rounded-full text-[11px] font-bold cursor-pointer whitespace-nowrap ${
+                              invFilter === id && !slotFilter
+                                ? 'gold-fill'
+                                : 'text-white/60 hover:text-white'
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => setAdventureBoxOpen(false)}
+                        aria-label="Close Adventure Box"
+                        className="w-8 h-8 rounded-full bg-white/[0.06] hover:bg-white/[0.12] flex items-center justify-center text-white cursor-pointer"
+                      >
+                        <GoldIcon name="close" className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                    {/* Left Pane: Carried Inventory Bag */}
+                    <div
+                      onDragOver={(e) => {
+                        if (boxDragItem?.source === 'chest' || e.dataTransfer.types.includes('text/plain')) {
+                          e.preventDefault();
+                          e.dataTransfer.dropEffect = 'move';
+                          setBagBoxDropActive(true);
+                        }
+                      }}
+                      onDragLeave={() => setBagBoxDropActive(false)}
+                      onDrop={async (e) => {
+                        e.preventDefault();
+                        setBagBoxDropActive(false);
+                        const payload = boxDragItem;
+                        setBoxDragItem(null);
+                        if (payload?.source === 'chest') {
+                          await handleBoxMove('to_bag', payload.item, 1);
+                        }
+                      }}
+                      className={`rounded-2xl border p-3.5 sm:p-4 flex flex-col min-h-[280px] max-h-[58vh] transition-colors ${
+                        bagBoxDropActive
+                          ? 'bg-[var(--gold2)]/12 border-2 border-dashed border-[var(--gold1)]'
+                          : 'bg-[#050507] border-white/[0.07]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 pb-3 border-b border-white/[0.06]">
+                        <div>
+                          <div className="text-xs font-extrabold text-white">Carried Bag</div>
+                          <div className="text-[11px] text-white/45">
+                            Ready to equip or use · Drag from Chest to withdraw
                           </div>
                         </div>
-
-                        <div className="flex items-center gap-2 shrink-0">
-                          {canEquip && (
-                            <button
-                              type="button"
-                              disabled={busyKeys.has(equipKey)}
-                              onClick={() =>
-                                handleItemAction(equipKey, () => onEquipItem(stack, resolvedSlot!))
-                              }
-                              className="btn-gold px-3.5 py-1.5 text-xs cursor-pointer whitespace-nowrap disabled:opacity-50"
-                            >
-                              {busyKeys.has(equipKey) ? '...' : 'Equip'}
-                            </button>
-                          )}
-                          {stack.type === 'consumable' && stack.instanceId && (
-                            <button
-                              type="button"
-                              disabled={busyKeys.has(useKey)}
-                              onClick={() => handleItemAction(useKey, () => onUseItem(stack))}
-                              className="btn-outline-gold px-3.5 py-1.5 text-xs cursor-pointer whitespace-nowrap disabled:opacity-50"
-                            >
-                              {busyKeys.has(useKey) ? '...' : 'Use'}
-                            </button>
-                          )}
-                        </div>
+                        <span className="text-xs font-bold text-[var(--gold1)] tabular-nums">
+                          {bagList.length} stacks
+                        </span>
                       </div>
-                    );
-                  })}
+
+                      <div className="flex-1 overflow-y-auto pt-3 space-y-2 pr-1">
+                        {bagList.length === 0 ? (
+                          <div className="py-12 text-center text-xs text-white/40">
+                            Bag has no matching items. Drop items here from your Adventure Chest.
+                          </div>
+                        ) : (
+                          bagList.map((stack, idx) => {
+                            const resolvedSlot = normalizeEquipSlot(stack.slot, stack.type);
+                            const instanceKey = stack.instanceId ?? stack.id;
+                            const equipKey = `equip:${instanceKey}`;
+                            const useKey = `use:${instanceKey}`;
+                            const itemKey = getInventoryItemKey(stack);
+                            const canEquip = Boolean(resolvedSlot && instanceKey);
+                            const movingThis = boxBusyKey === `to_chest:${itemKey}`;
+
+                            return (
+                              <div
+                                key={`${itemKey}_${idx}`}
+                                draggable
+                                onDragStart={(e) => {
+                                  setBoxDragItem({ source: 'bag', item: stack });
+                                  e.dataTransfer.effectAllowed = 'move';
+                                  e.dataTransfer.setData('text/plain', itemKey);
+                                }}
+                                onDragEnd={() => {
+                                  setBoxDragItem(null);
+                                  setChestBoxDropActive(false);
+                                }}
+                                className="rounded-xl bg-white/[0.03] hover:bg-white/[0.055] border border-white/[0.07] p-2.5 flex items-center justify-between gap-2.5 cursor-grab active:cursor-grabbing"
+                              >
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  <ShopItemArtwork
+                                    item={{
+                                      id: stack.id,
+                                      name: stack.name,
+                                      type: stack.type,
+                                      image: stack.image,
+                                      colors: RARITY_COLORS[stack.rarity] ?? RARITY_COLORS.common,
+                                    }}
+                                    className="w-10 h-10 shrink-0"
+                                  />
+                                  <div className="min-w-0">
+                                    <div className="flex items-center gap-1.5">
+                                      <span className="text-xs font-bold text-white truncate">
+                                        {stack.name}
+                                      </span>
+                                      <span className="text-[11px] font-extrabold text-[var(--gold1)] tabular-nums shrink-0">
+                                        ×{stack.qty}
+                                      </span>
+                                    </div>
+                                    <div className="text-[10px] text-white/45 capitalize truncate">
+                                      {stack.rarity}
+                                      {resolvedSlot ? ` · ${SLOT_META[resolvedSlot]?.label ?? resolvedSlot}` : ''}
+                                    </div>
+                                  </div>
+                                </div>
+
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  {canEquip && (
+                                    <button
+                                      type="button"
+                                      disabled={busyKeys.has(equipKey)}
+                                      onClick={() =>
+                                        handleItemAction(equipKey, () => onEquipItem(stack, resolvedSlot!))
+                                      }
+                                      className="px-2.5 py-1 rounded-lg bg-[var(--gold2)]/20 hover:bg-[var(--gold2)]/30 border border-[var(--gold1)]/35 text-[11px] font-bold text-[var(--gold1)] cursor-pointer disabled:opacity-50"
+                                    >
+                                      {busyKeys.has(equipKey) ? '...' : 'Equip'}
+                                    </button>
+                                  )}
+                                  {stack.type === 'consumable' && stack.instanceId && (
+                                    <button
+                                      type="button"
+                                      disabled={busyKeys.has(useKey)}
+                                      onClick={() => handleItemAction(useKey, () => onUseItem(stack))}
+                                      className="px-2.5 py-1 rounded-lg bg-white/[0.07] hover:bg-white/[0.12] text-[11px] font-bold text-white cursor-pointer disabled:opacity-50"
+                                    >
+                                      Use
+                                    </button>
+                                  )}
+                                  {onTransferAdventureBox && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        disabled={movingThis}
+                                        onClick={() => void handleBoxMove('to_chest', stack, 1)}
+                                        title="Store 1 in Adventure Chest"
+                                        className="px-2 py-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-[11px] font-bold text-white/85 cursor-pointer disabled:opacity-50"
+                                      >
+                                        {movingThis ? '...' : 'Chest →'}
+                                      </button>
+                                      {stack.qty > 1 && (
+                                        <button
+                                          type="button"
+                                          disabled={movingThis}
+                                          onClick={() => void handleBoxMove('to_chest', stack, stack.qty)}
+                                          title="Store full stack in Adventure Chest"
+                                          className="px-2 py-1 rounded-lg bg-white/[0.05] hover:bg-white/[0.12] text-[10px] font-bold text-white/65 cursor-pointer disabled:opacity-50"
+                                        >
+                                          All
+                                        </button>
+                                      )}
+                                    </>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Right Pane: Adventure Chest */}
+                    <div
+                      onDragOver={(e) => {
+                        if (boxDragItem?.source === 'bag' || e.dataTransfer.types.includes('text/plain')) {
+                          e.preventDefault();
+                          e.dataTransfer.dropEffect = 'move';
+                          setChestBoxDropActive(true);
+                        }
+                      }}
+                      onDragLeave={() => setChestBoxDropActive(false)}
+                      onDrop={async (e) => {
+                        e.preventDefault();
+                        setChestBoxDropActive(false);
+                        const payload = boxDragItem;
+                        setBoxDragItem(null);
+                        if (payload?.source === 'bag') {
+                          await handleBoxMove('to_chest', payload.item, 1);
+                        }
+                      }}
+                      className={`rounded-2xl border p-3.5 sm:p-4 flex flex-col min-h-[280px] max-h-[58vh] transition-colors ${
+                        chestBoxDropActive
+                          ? 'bg-[var(--gold2)]/12 border-2 border-dashed border-[var(--gold1)]'
+                          : 'bg-[#050507] border-white/[0.07]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 pb-3 border-b border-white/[0.06]">
+                        <div>
+                          <div className="text-xs font-extrabold text-[var(--gold1)]">Adventure Chest</div>
+                          <div className="text-[11px] text-white/45">
+                            Safe vault storage · Drag items from Bag to deposit
+                          </div>
+                        </div>
+                        <span className="text-xs font-bold text-white/75 tabular-nums">
+                          {chestList.length} stacks
+                        </span>
+                      </div>
+
+                      <div className="flex-1 overflow-y-auto pt-3 space-y-2 pr-1">
+                        {chestList.length === 0 ? (
+                          <div className="py-12 text-center text-xs text-white/40">
+                            Adventure Chest is empty. Drag gear or potions here to store them safely.
+                          </div>
+                        ) : (
+                          chestList.map((stack, idx) => {
+                            const resolvedSlot = normalizeEquipSlot(stack.slot, stack.type);
+                            const itemKey = getInventoryItemKey(stack);
+                            const movingThis = boxBusyKey === `to_bag:${itemKey}`;
+
+                            return (
+                              <div
+                                key={`${itemKey}_chest_${idx}`}
+                                draggable
+                                onDragStart={(e) => {
+                                  setBoxDragItem({ source: 'chest', item: stack });
+                                  e.dataTransfer.effectAllowed = 'move';
+                                  e.dataTransfer.setData('text/plain', itemKey);
+                                }}
+                                onDragEnd={() => {
+                                  setBoxDragItem(null);
+                                  setBagBoxDropActive(false);
+                                }}
+                                className="rounded-xl bg-white/[0.03] hover:bg-white/[0.055] border border-white/[0.07] p-2.5 flex items-center justify-between gap-2.5 cursor-grab active:cursor-grabbing"
+                              >
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  <ShopItemArtwork
+                                    item={{
+                                      id: stack.id,
+                                      name: stack.name,
+                                      type: stack.type,
+                                      image: stack.image,
+                                      colors: RARITY_COLORS[stack.rarity] ?? RARITY_COLORS.common,
+                                    }}
+                                    className="w-10 h-10 shrink-0"
+                                  />
+                                  <div className="min-w-0">
+                                    <div className="flex items-center gap-1.5">
+                                      <span className="text-xs font-bold text-white truncate">
+                                        {stack.name}
+                                      </span>
+                                      <span className="text-[11px] font-extrabold text-[var(--gold1)] tabular-nums shrink-0">
+                                        ×{stack.qty}
+                                      </span>
+                                    </div>
+                                    <div className="text-[10px] text-white/45 capitalize truncate">
+                                      {stack.rarity}
+                                      {resolvedSlot ? ` · ${SLOT_META[resolvedSlot]?.label ?? resolvedSlot}` : ''}
+                                    </div>
+                                  </div>
+                                </div>
+
+                                {onTransferAdventureBox && (
+                                  <div className="flex items-center gap-1.5 shrink-0">
+                                    <button
+                                      type="button"
+                                      disabled={movingThis}
+                                      onClick={() => void handleBoxMove('to_bag', stack, 1)}
+                                      title="Move 1 back to Bag"
+                                      className="px-2.5 py-1 rounded-lg bg-white/[0.07] hover:bg-white/[0.14] text-[11px] font-bold text-white cursor-pointer disabled:opacity-50"
+                                    >
+                                      {movingThis ? '...' : '← Bag'}
+                                    </button>
+                                    {stack.qty > 1 && (
+                                      <button
+                                        type="button"
+                                        disabled={movingThis}
+                                        onClick={() => void handleBoxMove('to_bag', stack, stack.qty)}
+                                        title="Withdraw full stack"
+                                        className="px-2 py-1 rounded-lg bg-white/[0.05] hover:bg-white/[0.12] text-[10px] font-bold text-white/70 cursor-pointer disabled:opacity-50"
+                                      >
+                                        All
+                                      </button>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })
+                        )}
+                      </div>
+                    </div>
+                  </div>
                 </div>
               );
             })()}
-          </section>
-          </div>
+          </dialog>
 
-          {/* Mobile & Desktop Slot Picker Dialog with Stat-Delta Comparison */}
+          {/* Mobile & Desktop Slot Picker Drawer/Dialog with Stat-Delta Comparison */}
           <dialog
             ref={slotPickerDialogRef}
             aria-label="Armor set slot picker"
-            className="gold-dialog max-w-lg"
+            className="gold-dialog gold-sheet-dialog max-w-lg"
             onClick={(e) => {
               if (e.target === slotPickerDialogRef.current) setPickerSlot(null);
             }}
@@ -909,6 +1293,9 @@ export function ProfileView({
 
               return (
                 <div className="space-y-4">
+                  <div className="sm:hidden flex justify-center -mt-2 pb-1">
+                    <span className="w-10 h-1 rounded-full bg-white/20" aria-hidden="true" />
+                  </div>
                   <div className="flex items-center justify-between gap-3">
                     <div className="flex items-center gap-2.5">
                       <span className="w-8 h-8 rounded-full bg-[var(--surface)] border border-[var(--gold2)]/40 flex items-center justify-center text-[var(--gold-ink)]">
@@ -916,7 +1303,7 @@ export function ProfileView({
                       </span>
                       <div>
                         <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--gold-ink)]">
-                          Armor Set Slot
+                          Choose Gear For
                         </div>
                         <h3 className="text-lg font-extrabold leading-tight">{metaSlot.label}</h3>
                       </div>
@@ -1284,10 +1671,23 @@ export function ProfileView({
 
                 <button
                   type="button"
-                  onClick={() => onSaveProfileText({ name: nameDraft, bio: bioDraft })}
-                  className="btn-gold px-4 py-2 text-xs cursor-pointer"
+                  disabled={savingProfileText}
+                  onClick={async () => {
+                    const cleanName = nameDraft.trim();
+                    if (cleanName.length < 2) {
+                      onToast('Display name must be at least 2 characters.');
+                      return;
+                    }
+                    setSavingProfileText(true);
+                    try {
+                      await onSaveProfileText({ name: cleanName, bio: bioDraft.trim() });
+                    } finally {
+                      setSavingProfileText(false);
+                    }
+                  }}
+                  className="btn-gold px-4 py-2 text-xs cursor-pointer disabled:opacity-50"
                 >
-                  Save Profile Text
+                  {savingProfileText ? 'Saving...' : 'Save Profile Text'}
                 </button>
 
                 <div className="flex items-center justify-between gap-4 pt-2 border-t border-[var(--border-soft)]">
@@ -1364,6 +1764,317 @@ export function ProfileView({
                 >
                   Sign out
                 </button>
+              </div>
+            </section>
+          </div>
+
+          {/* Chat, Privacy & Notifications Suite */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <section
+              aria-labelledby="chat-privacy-heading"
+              className="rounded-3xl bg-[#09090d]/85 backdrop-blur-md border border-white/[0.08] p-5 space-y-4"
+            >
+              <div>
+                <h2 id="chat-privacy-heading" className="text-lg font-extrabold text-white">
+                  Chat &amp; DM Privacy
+                </h2>
+                <p className="text-xs text-white/50 mt-0.5">
+                  Control who can message you, visual density, formatting, and content filtering.
+                </p>
+              </div>
+
+              <div className="space-y-3.5">
+                <div className="flex items-center justify-between gap-4">
+                  <div>
+                    <div className="text-sm font-semibold text-white">Allow Private DMs</div>
+                    <div className="text-[11px] text-white/45">
+                      When off, random hunters see that your DMs are closed.
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={state.settings.allowPrivateDms}
+                    aria-label="Allow Private DMs"
+                    onClick={() =>
+                      onUpdateSettings({ allowPrivateDms: !state.settings.allowPrivateDms })
+                    }
+                    className="tg-switch"
+                  />
+                </div>
+
+                <div className="flex items-center justify-between gap-4 pt-2 border-t border-white/[0.06]">
+                  <span className="text-sm font-semibold text-white">Chat Visual Theme</span>
+                  <div className="inline-flex p-1 rounded-full bg-white/[0.05] border border-white/[0.08]">
+                    {(
+                      [
+                        ['glass', 'Glassmorphic'],
+                        ['compact', 'Compact'],
+                      ] as [ChatVisualStyle, string][]
+                    ).map(([id, label]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => onUpdateSettings({ chatStyle: id })}
+                        className={`px-3 py-1 rounded-full text-xs font-bold cursor-pointer ${
+                          state.settings.chatStyle === id ? 'gold-fill' : 'text-white/55'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-4">
+                  <span className="text-sm font-semibold text-white">Discord Markdown &amp; Spoilers</span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={state.settings.enableMarkdown}
+                    aria-label="Discord Markdown and Spoilers"
+                    onClick={() =>
+                      onUpdateSettings({ enableMarkdown: !state.settings.enableMarkdown })
+                    }
+                    className="tg-switch"
+                  />
+                </div>
+
+                <div className="flex items-center justify-between gap-4">
+                  <span className="text-sm font-semibold text-white">Jumbo Standalone Emotes</span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={state.settings.largeEmotes}
+                    aria-label="Jumbo Standalone Emotes"
+                    onClick={() => onUpdateSettings({ largeEmotes: !state.settings.largeEmotes })}
+                    className="tg-switch"
+                  />
+                </div>
+
+                <div className="flex items-center justify-between gap-4">
+                  <span className="text-sm font-semibold text-white">Show Global Images</span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={state.settings.showChatImages}
+                    aria-label="Show Global Images"
+                    onClick={() =>
+                      onUpdateSettings({ showChatImages: !state.settings.showChatImages })
+                    }
+                    className="tg-switch"
+                  />
+                </div>
+
+                <div className="flex items-center justify-between gap-4">
+                  <span className="text-sm font-semibold text-white">Blur Images Until Tapped</span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={state.settings.blurChatImages}
+                    aria-label="Blur Images Until Tapped"
+                    onClick={() =>
+                      onUpdateSettings({ blurChatImages: !state.settings.blurChatImages })
+                    }
+                    className="tg-switch"
+                  />
+                </div>
+
+                <div className="flex items-center justify-between gap-4">
+                  <span className="text-sm font-semibold text-white">Enter Key Sends Message</span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={state.settings.enterToSend}
+                    aria-label="Enter Key Sends Message"
+                    onClick={() => onUpdateSettings({ enterToSend: !state.settings.enterToSend })}
+                    className="tg-switch"
+                  />
+                </div>
+
+                <div className="flex items-center justify-between gap-4 pt-2 border-t border-white/[0.06]">
+                  <span className="text-sm font-semibold text-white">Global Content Moderation</span>
+                  <div className="inline-flex p-1 rounded-full bg-white/[0.05] border border-white/[0.08]">
+                    {(['strict', 'standard', 'off'] as ChatModerationLevel[]).map((lvl) => (
+                      <button
+                        key={lvl}
+                        type="button"
+                        onClick={() => onUpdateSettings({ moderationFilter: lvl })}
+                        className={`px-3 py-1 rounded-full text-xs font-bold capitalize cursor-pointer ${
+                          state.settings.moderationFilter === lvl ? 'gold-fill' : 'text-white/55'
+                        }`}
+                      >
+                        {lvl}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <section
+              aria-labelledby="notifications-blocked-heading"
+              className="rounded-3xl bg-[#09090d]/85 backdrop-blur-md border border-white/[0.08] p-5 space-y-4 flex flex-col justify-between"
+            >
+              <div className="space-y-3.5">
+                <div>
+                  <h2 id="notifications-blocked-heading" className="text-lg font-extrabold text-white">
+                    Notifications &amp; Blocked List
+                  </h2>
+                  <p className="text-xs text-white/50 mt-0.5">
+                    Receive system notifications even when switching tabs or outside the app.
+                  </p>
+                </div>
+
+                <div className="rounded-2xl bg-[#050507] border border-white/[0.07] p-3.5 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="text-xs font-bold text-white">
+                      System Alerts ({notifPerm === 'unsupported' ? 'Unsupported' : notifPerm})
+                    </div>
+                    <div className="text-[11px] text-white/45">
+                      {notifPerm === 'granted'
+                        ? 'Outside-of-app alerts are active on this device.'
+                        : 'Allow browser permission for background alerts.'}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {notifPerm !== 'granted' && notifPerm !== 'unsupported' && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const next = await requestSystemNotificationPermission();
+                          setNotifPerm(next);
+                          if (next === 'granted') {
+                            onUpdateSettings({ browserNotifications: true });
+                            onToast('Outside-of-app notifications enabled.');
+                          }
+                        }}
+                        className="btn-gold px-3 py-1.5 text-[11px] cursor-pointer"
+                      >
+                        Enable Alerts
+                      </button>
+                    )}
+                    {notifPerm === 'granted' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void dispatchSystemNotification({
+                            title: 'Astral Realm Comms',
+                            body: 'Outside-of-app notifications are working properly.',
+                            tag: 'astral-test-notif',
+                            url: '/chat',
+                          });
+                        }}
+                        className="px-3 py-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] text-[11px] font-semibold text-white cursor-pointer"
+                      >
+                        Test Alert
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-4">
+                  <span className="text-sm font-semibold text-white">Outside-of-App Alerts</span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={state.settings.browserNotifications}
+                    aria-label="Outside-of-App Alerts"
+                    onClick={() =>
+                      onUpdateSettings({
+                        browserNotifications: !state.settings.browserNotifications,
+                      })
+                    }
+                    className="tg-switch"
+                  />
+                </div>
+
+                <div className="flex items-center justify-between gap-4">
+                  <span className="text-sm font-semibold text-white">Soft Notification Chime</span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={state.settings.notificationSound}
+                    aria-label="Soft Notification Chime"
+                    onClick={() =>
+                      onUpdateSettings({ notificationSound: !state.settings.notificationSound })
+                    }
+                    className="tg-switch"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5 pt-2 border-t border-white/[0.06]">
+                  {(
+                    [
+                      ['notifyDms', 'DM Alerts'],
+                      ['notifyMentions', '@Mention Alerts'],
+                      ['notifyGuild', 'Guild Alerts'],
+                      ['notifyGlobal', 'All Global Chat'],
+                    ] as const
+                  ).map(([field, label]) => (
+                    <button
+                      key={field}
+                      type="button"
+                      onClick={() =>
+                        onUpdateSettings({ [field]: !state.settings[field] })
+                      }
+                      className={`px-3 py-2 rounded-xl border text-xs font-semibold flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                        state.settings[field]
+                          ? 'bg-[var(--gold2)]/15 border-[var(--gold1)]/45 text-[var(--gold1)]'
+                          : 'bg-white/[0.03] border-white/[0.07] text-white/50'
+                      }`}
+                    >
+                      <span>{label}</span>
+                      <span>{state.settings[field] ? 'On' : 'Off'}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="pt-4 border-t border-white/[0.06] space-y-2.5">
+                <div className="flex items-center justify-between text-xs font-bold text-white/75">
+                  <span>Blocked Hunters ({blockedUsers.length})</span>
+                  <span className="text-[11px] font-normal text-white/40">
+                    Owners &amp; Mods are protected
+                  </span>
+                </div>
+                {blockedUsers.length === 0 ? (
+                  <p className="text-xs text-white/40">No blocked hunters.</p>
+                ) : (
+                  <div className="max-h-36 overflow-y-auto space-y-1.5 pr-1">
+                    {blockedUsers.map((entry) => (
+                      <div
+                        key={entry.uid}
+                        className="flex items-center justify-between gap-2 rounded-xl bg-[#050507] border border-white/[0.07] px-3 py-2"
+                      >
+                        <span className="text-xs font-semibold text-white truncate">
+                          {entry.displayName}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={!firebaseUser || unblockingUid === entry.uid}
+                          onClick={async () => {
+                            if (!firebaseUser) return;
+                            setUnblockingUid(entry.uid);
+                            try {
+                              await unblockPlayerInFirestore(firebaseUser.uid, entry.uid);
+                              onToast(`Unblocked ${entry.displayName}.`);
+                            } catch (err) {
+                              onToast(
+                                err instanceof Error ? err.message : 'Unable to unblock hunter.'
+                              );
+                            } finally {
+                              setUnblockingUid(null);
+                            }
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-white/[0.07] hover:bg-white/[0.14] text-[11px] font-bold text-white cursor-pointer disabled:opacity-50"
+                        >
+                          {unblockingUid === entry.uid ? '...' : 'Unblock'}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             </section>
           </div>

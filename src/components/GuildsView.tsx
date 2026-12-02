@@ -7,17 +7,23 @@ import type {
   GuildSummary,
   MyGuildResponse,
 } from '../data/botData';
+import type { PlayerCosmetics } from '../data/goldStylePack';
 import type { PlayerState } from '../engine/gameRules';
 import {
+  createGuildBoardPost,
+  deleteGuildBoardPost,
   fetchBotGuildBoard,
   fetchBotGuildDetail,
   fetchBotGuilds,
   fetchBotGuildShop,
   fetchBotMyGuild,
+  fetchGuildBoardPosts,
+  type GuildBoardPost,
 } from '../services/botApi';
+import { FadeUp } from './FadeUp';
+import { GuildChatPanel } from './GuildChatPanel';
 import {
   GoldIcon,
-  GoldSwirlCrest,
   GuildAvatarImg,
   GuildBannerImg,
   PlayerAvatarImg,
@@ -28,13 +34,18 @@ interface GuildsViewProps {
   state: PlayerState;
   initialGuilds: GuildSummary[];
   initialGuildId?: string | null;
-  onSelectGuildChange?: (guildId: string | null) => void;
+  initialGuildTab?: 'members' | 'board' | 'shop' | 'chat' | null;
+  playerStyles?: Record<string, PlayerCosmetics>;
+  onSelectGuildChange?: (guildId: string | null, tab?: 'members' | 'board' | 'shop' | 'chat') => void;
+  onSelectGuildTabChange?: (tab: 'members' | 'board' | 'shop' | 'chat') => void;
   onRequireLogin: () => void;
+  onOpenPlayer?: (uid: string) => void;
+  onToast?: (msg: string) => void;
   onBack: () => void;
 }
 
 type GuildMainMode = 'all' | 'mine';
-type GuildDetailTab = 'members' | 'board' | 'shop';
+type GuildDetailTab = 'members' | 'board' | 'shop' | 'chat';
 
 function formatStatEntries(bonuses: Record<string, number> | null | undefined): [string, number][] {
   if (!bonuses) return [];
@@ -152,8 +163,13 @@ export function GuildsView({
   state,
   initialGuilds,
   initialGuildId = null,
+  initialGuildTab = null,
+  playerStyles,
   onSelectGuildChange,
+  onSelectGuildTabChange,
   onRequireLogin,
+  onOpenPlayer,
+  onToast,
   onBack,
 }: GuildsViewProps) {
   const apiBase = state.settings.botApiUrl;
@@ -168,7 +184,7 @@ export function GuildsView({
   const [myGuildNeedsAuth, setMyGuildNeedsAuth] = useState(false);
 
   const [selectedGuildId, setSelectedGuildId] = useState<string | null>(null);
-  const [detailTab, setDetailTab] = useState<GuildDetailTab>('members');
+  const [detailTab, setDetailTab] = useState<GuildDetailTab>(initialGuildTab ?? 'members');
   const [guildDetail, setGuildDetail] = useState<GuildDetail | null>(null);
   const [guildBoard, setGuildBoard] = useState<GuildBoardData | null>(null);
   const [guildShop, setGuildShop] = useState<GuildShopData | null>(null);
@@ -176,9 +192,27 @@ export function GuildsView({
   const [loadingBoard, setLoadingBoard] = useState(false);
   const [loadingShop, setLoadingShop] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
+  const [boardError, setBoardError] = useState<string | null>(null);
+  const [shopError, setShopError] = useState<string | null>(null);
+  const [boardRetryTick, setBoardRetryTick] = useState(0);
+  const [shopRetryTick, setShopRetryTick] = useState(0);
   const [selectedShopItem, setSelectedShopItem] = useState<GuildShopItem | null>(null);
 
+  const [leaderPosts, setLeaderPosts] = useState<GuildBoardPost[]>([]);
+  const [loadingLeaderPosts, setLoadingLeaderPosts] = useState(false);
+  const [postFormOpen, setPostFormOpen] = useState(false);
+  const [postCategory, setPostCategory] = useState<'announcement' | 'raid' | 'event'>('announcement');
+  const [postTitle, setPostTitle] = useState('');
+  const [postCaption, setPostCaption] = useState('');
+  const [postImageUrl, setPostImageUrl] = useState('');
+  const [postImageDataUrl, setPostImageDataUrl] = useState('');
+  const [postingNotice, setPostingNotice] = useState(false);
+  const [deletingPostIds, setDeletingPostIds] = useState<Set<string>>(() => new Set());
+
   const shopDialogRef = useRef<HTMLDialogElement>(null);
+  const detailSeqRef = useRef(0);
+  const boardFetchKeyRef = useRef('');
+  const shopFetchKeyRef = useRef('');
 
   useEffect(() => {
     if (initialGuilds.length > 0 && guilds.length === 0) {
@@ -240,26 +274,37 @@ export function GuildsView({
 
   const openGuildDetail = useCallback(
     async (guildId: string, initialTab: GuildDetailTab = 'members') => {
+      const seq = ++detailSeqRef.current;
+      boardFetchKeyRef.current = '';
+      shopFetchKeyRef.current = '';
       setSelectedGuildId(guildId);
-      onSelectGuildChange?.(guildId);
       setDetailTab(initialTab);
+      onSelectGuildChange?.(guildId, initialTab);
       setGuildDetail(null);
       setGuildBoard(null);
       setGuildShop(null);
       setDetailError(null);
+      setBoardError(null);
+      setShopError(null);
+      setLoadingBoard(false);
+      setLoadingShop(false);
       setLoadingDetail(true);
       window.scrollTo({ top: 0, behavior: 'auto' });
 
       try {
         const detail = await fetchBotGuildDetail(apiBase, guildId);
+        if (seq !== detailSeqRef.current) return;
         setGuildDetail(detail);
         if (detail.board) {
           setGuildBoard(detail.board);
         }
       } catch (err) {
+        if (seq !== detailSeqRef.current) return;
         setDetailError(err instanceof Error ? err.message : 'Unable to load guild details.');
       } finally {
-        setLoadingDetail(false);
+        if (seq === detailSeqRef.current) {
+          setLoadingDetail(false);
+        }
       }
     },
     [apiBase, onSelectGuildChange]
@@ -267,38 +312,64 @@ export function GuildsView({
 
   useEffect(() => {
     if (initialGuildId && initialGuildId !== selectedGuildId) {
-      void openGuildDetail(initialGuildId);
+      void openGuildDetail(initialGuildId, initialGuildTab ?? 'members');
+    } else if (initialGuildId && initialGuildId === selectedGuildId && initialGuildTab && initialGuildTab !== detailTab) {
+      setDetailTab(initialGuildTab);
     } else if (!initialGuildId && selectedGuildId) {
       setSelectedGuildId(null);
       setSelectedShopItem(null);
     }
-  }, [initialGuildId, openGuildDetail, selectedGuildId]);
+  }, [initialGuildId, initialGuildTab, openGuildDetail, selectedGuildId, detailTab]);
 
   useEffect(() => {
     if (!selectedGuildId) return;
-    if (detailTab === 'board' && !loadingBoard) {
+    if (detailTab === 'board') {
+      const fetchKey = `${selectedGuildId}:${boardRetryTick}`;
+      if (boardFetchKeyRef.current === fetchKey) return;
+      boardFetchKeyRef.current = fetchKey;
       let active = true;
       setLoadingBoard(true);
+      setLoadingLeaderPosts(true);
+      setBoardError(null);
       fetchBotGuildBoard(apiBase, selectedGuildId)
         .then((board) => {
           if (active) setGuildBoard(board);
         })
-        .catch(() => {})
+        .catch((err) => {
+          if (active) {
+            setBoardError(err instanceof Error ? err.message : 'Unable to load noticeboard.');
+          }
+        })
         .finally(() => {
           if (active) setLoadingBoard(false);
+        });
+      fetchGuildBoardPosts(selectedGuildId)
+        .then((posts) => {
+          if (active) setLeaderPosts(posts);
+        })
+        .finally(() => {
+          if (active) setLoadingLeaderPosts(false);
         });
       return () => {
         active = false;
       };
     }
-    if (detailTab === 'shop' && !guildShop && !loadingShop) {
+    if (detailTab === 'shop') {
+      const fetchKey = `${selectedGuildId}:${shopRetryTick}`;
+      if (shopFetchKeyRef.current === fetchKey) return;
+      shopFetchKeyRef.current = fetchKey;
       let active = true;
       setLoadingShop(true);
+      setShopError(null);
       fetchBotGuildShop(apiBase, selectedGuildId)
         .then((shop) => {
           if (active) setGuildShop(shop);
         })
-        .catch(() => {})
+        .catch((err) => {
+          if (active) {
+            setShopError(err instanceof Error ? err.message : 'Unable to load guild shop.');
+          }
+        })
         .finally(() => {
           if (active) setLoadingShop(false);
         });
@@ -306,7 +377,7 @@ export function GuildsView({
         active = false;
       };
     }
-  }, [selectedGuildId, detailTab, apiBase, guildShop]);
+  }, [selectedGuildId, detailTab, apiBase, boardRetryTick, shopRetryTick]);
 
   useEffect(() => {
     const dlg = shopDialogRef.current;
@@ -335,9 +406,117 @@ export function GuildsView({
       guildDetail && guildDetail.rank > 0
         ? guildDetail.rank
         : (fallbackSummary?.rank ?? 0);
-    const isMyGuild = Boolean(myGuildData?.guild && myGuildData.guild.id === selectedGuildId);
+    const isMyGuild = Boolean(
+      state.signedIn &&
+        ((state.guildId && state.guildId === selectedGuildId) ||
+          (myGuildData?.guild && myGuildData.guild.id === selectedGuildId))
+    );
+    const isGuildLeader = Boolean(
+      state.signedIn &&
+        state.uid &&
+        activeGuild &&
+        (activeGuild.leader?.id === state.uid ||
+          (myGuildData?.guild?.id === activeGuild.id && myGuildData.me?.isLeader))
+    );
     const bannerSrc = activeGuild?.images.banner || activeGuild?.image || null;
     const pfpSrc = activeGuild?.images.pfp || null;
+
+    const handleLeaderFilePick = (input: HTMLInputElement) => {
+      const file = input.files?.[0];
+      input.value = '';
+      if (!file) return;
+      if (!file.type.startsWith('image/') || file.type === 'image/svg+xml') {
+        onToast?.('Choose a PNG, JPG, WEBP, or GIF image.');
+        return;
+      }
+      if (file.size > 6_000_000) {
+        onToast?.('Image must be smaller than 6 MB.');
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        const raw = typeof reader.result === 'string' ? reader.result : '';
+        if (!raw) return;
+        if (file.type === 'image/gif' || raw.length <= 450_000) {
+          setPostImageDataUrl(raw);
+          setPostImageUrl('');
+          return;
+        }
+        const img = new Image();
+        img.onload = () => {
+          const maxDim = 1280;
+          const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round(img.width * scale));
+          canvas.height = Math.max(1, Math.round(img.height * scale));
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            setPostImageDataUrl(raw);
+            setPostImageUrl('');
+            return;
+          }
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          setPostImageDataUrl(canvas.toDataURL('image/jpeg', 0.84));
+          setPostImageUrl('');
+        };
+        img.onerror = () => {
+          setPostImageDataUrl(raw);
+          setPostImageUrl('');
+        };
+        img.src = raw;
+      };
+      reader.readAsDataURL(file);
+    };
+
+    const handlePublishLeaderNotice = async (e: React.FormEvent) => {
+      e.preventDefault();
+      if (!activeGuild || postingNotice) return;
+      const cleanTitle = postTitle.trim();
+      const cleanCaption = postCaption.trim();
+      if (!cleanTitle && !cleanCaption && !postImageDataUrl && !postImageUrl.trim()) {
+        onToast?.('Add a notice headline, caption, or image attachment.');
+        return;
+      }
+      setPostingNotice(true);
+      try {
+        const created = await createGuildBoardPost(apiBase, activeGuild.id, {
+          title: cleanTitle || 'Guild Announcement',
+          caption: cleanCaption,
+          category: postCategory,
+          ...(postImageDataUrl ? { imageDataUrl: postImageDataUrl } : {}),
+          ...(postImageUrl.trim() ? { imageUrl: postImageUrl.trim() } : {}),
+        });
+        setLeaderPosts((prev) => [created, ...prev]);
+        setPostTitle('');
+        setPostCaption('');
+        setPostImageDataUrl('');
+        setPostImageUrl('');
+        setPostFormOpen(false);
+        onToast?.('Posted announcement to Guild Noticeboard.');
+      } catch (err) {
+        onToast?.(err instanceof Error ? err.message : 'Unable to post guild notice.');
+      } finally {
+        setPostingNotice(false);
+      }
+    };
+
+    const handleDeleteLeaderNotice = async (postId: string) => {
+      if (!activeGuild || deletingPostIds.has(postId)) return;
+      setDeletingPostIds((prev) => new Set(prev).add(postId));
+      try {
+        await deleteGuildBoardPost(apiBase, activeGuild.id, postId);
+        setLeaderPosts((prev) => prev.filter((p) => p.id !== postId));
+        onToast?.('Notice removed.');
+      } catch (err) {
+        onToast?.(err instanceof Error ? err.message : 'Unable to remove notice.');
+      } finally {
+        setDeletingPostIds((prev) => {
+          const next = new Set(prev);
+          next.delete(postId);
+          return next;
+        });
+      }
+    };
 
     return (
       <div className="space-y-6 pb-8">
@@ -387,9 +566,9 @@ export function GuildsView({
           </div>
         ) : activeGuild ? (
           <>
-            {/* Full-Bleed Engraved Wide Banner Header */}
-            <section className="relative w-full overflow-hidden">
-              <div className="relative h-56 sm:h-72 w-full overflow-hidden">
+            {/* Full-Bleed Structured Guild Banner Header */}
+            <section className="relative w-full overflow-hidden border-b border-white/[0.07]">
+              <div className="relative h-52 sm:h-64 w-full overflow-hidden">
                 <GuildBannerImg
                   src={bannerSrc}
                   fallbackSrc={activeGuild.image}
@@ -401,10 +580,10 @@ export function GuildsView({
                   className="absolute inset-0 pointer-events-none"
                   style={{
                     background:
-                      'linear-gradient(180deg, rgba(10, 9, 8, 0.5) 0%, rgba(10, 9, 8, 0.2) 38%, var(--bg) 100%)',
+                      'linear-gradient(180deg, rgba(10, 9, 8, 0.36) 0%, rgba(10, 9, 8, 0.16) 40%, var(--bg) 100%)',
                   }}
                 />
-                <div className="absolute top-4 sm:top-5 inset-x-0 z-10 max-w-6xl mx-auto px-4 sm:px-6 flex flex-wrap items-center justify-between gap-3">
+                <div className="absolute top-3.5 sm:top-4 inset-x-0 z-10 max-w-6xl mx-auto px-4 sm:px-6 flex items-center justify-between gap-3">
                   <button
                     type="button"
                     onClick={() => {
@@ -412,14 +591,13 @@ export function GuildsView({
                       setSelectedShopItem(null);
                       onSelectGuildChange?.(null);
                     }}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-black/55 hover:bg-black/75 backdrop-blur-md border border-white/15 text-xs font-bold text-white cursor-pointer transition-colors"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-black/60 hover:bg-black/80 backdrop-blur-md border border-white/12 text-xs font-semibold text-white cursor-pointer transition-colors"
                   >
-                    <GoldIcon name="back" className="w-4 h-4 text-[var(--gold1)]" />
+                    <GoldIcon name="back" className="w-3.5 h-3.5 text-[var(--gold1)]" />
                     All Guilds
                   </button>
-
-                  <span className="px-3 py-1 rounded-full bg-black/50 backdrop-blur-md border border-white/10 text-[11px] font-semibold text-white/80">
-                    Read-only Guild Hall · WhatsApp Bot
+                  <span className="text-[11px] font-semibold text-white/75 drop-shadow-[0_1px_6px_rgba(0,0,0,0.85)]">
+                    Guild Hall · Read-Only
                   </span>
                 </div>
               </div>
@@ -562,6 +740,7 @@ export function GuildsView({
                     { id: 'members', label: `Members (${guildDetail?.members.length ?? activeGuild.memberCount})` },
                     { id: 'board', label: 'Noticeboard' },
                     { id: 'shop', label: 'Shop Preview' },
+                    { id: 'chat', label: 'Guild Chat' },
                   ] as const
                 ).map((t) => (
                   <button
@@ -569,7 +748,10 @@ export function GuildsView({
                     type="button"
                     role="tab"
                     aria-selected={detailTab === t.id}
-                    onClick={() => setDetailTab(t.id)}
+                    onClick={() => {
+                      setDetailTab(t.id);
+                      onSelectGuildTabChange?.(t.id);
+                    }}
                     className={`px-4 py-2 rounded-full text-xs font-bold cursor-pointer transition-colors whitespace-nowrap shrink-0 tabular-nums ${
                       detailTab === t.id
                         ? 'gold-fill'
@@ -650,7 +832,200 @@ export function GuildsView({
 
             {/* Tab 2: Noticeboard */}
             {detailTab === 'board' && (
-              <section aria-label="Guild noticeboard" className="space-y-4">
+              <section aria-label="Guild noticeboard" className="space-y-6">
+                {/* Guild Leader Announcements & Media Attachments */}
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <div className="text-[11px] font-bold uppercase tracking-[0.14em] text-[var(--gold-ink)]">
+                        Leader Dispatches
+                      </div>
+                      <h3 className="text-base sm:text-lg font-extrabold text-white">
+                        Guild Announcements &amp; Briefings
+                      </h3>
+                    </div>
+
+                    {isGuildLeader && (
+                      <button
+                        type="button"
+                        onClick={() => setPostFormOpen((v) => !v)}
+                        className="btn-gold px-4 py-2 text-xs cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap"
+                      >
+                        <GoldIcon name="sparkle" className="w-3.5 h-3.5" />
+                        {postFormOpen ? 'Cancel' : 'Post Leader Notice'}
+                      </button>
+                    )}
+                  </div>
+
+                  {isGuildLeader && postFormOpen && (
+                    <form
+                      onSubmit={(e) => void handlePublishLeaderNotice(e)}
+                      className="rounded-3xl bg-[#09090d]/90 backdrop-blur-md border border-[var(--gold2)]/35 p-5 space-y-4"
+                    >
+                      <div className="flex flex-wrap items-center gap-2">
+                        {(['announcement', 'raid', 'event'] as const).map((cat) => (
+                          <button
+                            key={cat}
+                            type="button"
+                            onClick={() => setPostCategory(cat)}
+                            className={`px-3 py-1.5 rounded-full text-xs font-bold capitalize cursor-pointer transition-colors ${
+                              postCategory === cat
+                                ? 'gold-fill'
+                                : 'bg-white/[0.05] text-white/65 hover:text-white'
+                            }`}
+                          >
+                            {cat}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="space-y-3">
+                        <input
+                          type="text"
+                          maxLength={90}
+                          value={postTitle}
+                          onChange={(e) => setPostTitle(e.target.value)}
+                          placeholder="Announcement title (e.g. Gate Floor 80 Raid Tonight)"
+                          aria-label="Notice title"
+                          className="w-full px-3.5 py-2.5 rounded-xl bg-black/70 border border-white/[0.1] focus:border-[var(--gold1)]/60 focus:outline-none text-sm text-white placeholder:text-white/35"
+                        />
+                        <textarea
+                          rows={3}
+                          maxLength={600}
+                          value={postCaption}
+                          onChange={(e) => setPostCaption(e.target.value)}
+                          placeholder="Write briefing details, raid roles, schedule, or rules..."
+                          aria-label="Notice caption"
+                          className="w-full px-3.5 py-2.5 rounded-xl bg-black/70 border border-white/[0.1] focus:border-[var(--gold1)]/60 focus:outline-none text-sm text-white placeholder:text-white/35 resize-none"
+                        />
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <label className="btn-outline-gold px-3.5 py-2 text-xs cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5">
+                          <GoldIcon name="shield" className="w-3.5 h-3.5" />
+                          Attach Image
+                          <input
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp,image/gif"
+                            className="sr-only"
+                            onChange={(e) => handleLeaderFilePick(e.currentTarget)}
+                          />
+                        </label>
+                        <input
+                          type="url"
+                          value={postImageUrl}
+                          onChange={(e) => {
+                            setPostImageUrl(e.target.value);
+                            if (e.target.value.trim()) setPostImageDataUrl('');
+                          }}
+                          placeholder="Or paste https:// image URL..."
+                          aria-label="Image URL attachment"
+                          className="flex-1 min-w-[200px] px-3 py-2 rounded-xl bg-black/70 border border-white/[0.1] text-xs text-white placeholder:text-white/35 focus:outline-none"
+                        />
+                      </div>
+
+                      {(postImageDataUrl || postImageUrl.trim()) && (
+                        <div className="relative w-full max-w-sm rounded-2xl overflow-hidden border border-white/[0.12] bg-black">
+                          <img
+                            src={postImageDataUrl || postImageUrl.trim()}
+                            alt="Notice preview"
+                            referrerPolicy="no-referrer"
+                            className="w-full max-h-56 object-cover"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPostImageDataUrl('');
+                              setPostImageUrl('');
+                            }}
+                            aria-label="Remove attached image"
+                            className="absolute top-2 right-2 w-7 h-7 rounded-full bg-black/80 text-white hover:text-[var(--bad)] flex items-center justify-center cursor-pointer"
+                          >
+                            ×
+                          </button>
+                        </div>
+                      )}
+
+                      <div className="flex justify-end">
+                        <button
+                          type="submit"
+                          disabled={postingNotice}
+                          className="btn-gold px-5 py-2 text-xs font-extrabold cursor-pointer disabled:opacity-50"
+                        >
+                          {postingNotice ? 'Publishing...' : 'Publish to Noticeboard'}
+                        </button>
+                      </div>
+                    </form>
+                  )}
+
+                  {loadingLeaderPosts && leaderPosts.length === 0 ? (
+                    <div className="h-28 rounded-3xl bg-[var(--card)] animate-pulse" />
+                  ) : leaderPosts.length === 0 ? (
+                    <div className="rounded-3xl bg-[#09090d]/70 border border-white/[0.07] px-5 py-6 text-xs text-[var(--muted)]">
+                      {isGuildLeader
+                        ? 'No leader dispatches posted yet. Tap "Post Leader Notice" above to share announcements or raid artwork.'
+                        : 'No leader announcements have been pinned to this guild board yet.'}
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                      {leaderPosts.map((post) => (
+                        <article
+                          key={post.id}
+                          className="rounded-3xl bg-[#09090d]/85 backdrop-blur-md border border-white/[0.09] overflow-hidden flex flex-col justify-between"
+                        >
+                          {post.imageUrl && (
+                            <div className="w-full max-h-64 overflow-hidden bg-black border-b border-white/[0.07]">
+                              <img
+                                src={post.imageUrl}
+                                alt={post.title}
+                                referrerPolicy="no-referrer"
+                                className="w-full h-full object-cover"
+                              />
+                            </div>
+                          )}
+                          <div className="p-5 space-y-2.5 flex-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[10px] font-extrabold uppercase tracking-[0.14em] text-[var(--gold1)]">
+                                {post.category} · {new Date(post.createdAt).toLocaleDateString()}
+                              </span>
+                              {(isGuildLeader || (state.signedIn && state.uid === post.authorUid)) && (
+                                <button
+                                  type="button"
+                                  disabled={deletingPostIds.has(post.id)}
+                                  onClick={() => void handleDeleteLeaderNotice(post.id)}
+                                  className="text-[11px] font-semibold text-white/45 hover:text-[var(--bad)] cursor-pointer disabled:opacity-40"
+                                >
+                                  {deletingPostIds.has(post.id) ? 'Removing...' : 'Delete'}
+                                </button>
+                              )}
+                            </div>
+                            <h4 className="text-base sm:text-lg font-extrabold text-white leading-snug">
+                              {post.title}
+                            </h4>
+                            {post.caption && (
+                              <p className="text-xs sm:text-sm text-white/75 leading-relaxed whitespace-pre-wrap">
+                                {post.caption}
+                              </p>
+                            )}
+                          </div>
+                          <div className="px-5 py-3 border-t border-white/[0.06] flex items-center gap-2 text-xs text-white/60">
+                            <span className="w-5 h-5 rounded-full overflow-hidden bg-white/[0.08] shrink-0">
+                              <PlayerAvatarImg
+                                src={post.authorAvatar}
+                                name={post.authorName}
+                                className="w-full h-full object-cover"
+                              />
+                            </span>
+                            <span className="truncate font-semibold text-white/80">
+                              {post.authorName}
+                            </span>
+                          </div>
+                        </article>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
                 {isMyGuild && myGuildData?.board?.activeJob && (
                   <div className="rounded-3xl bg-[var(--card)] border border-[var(--gold2)]/50 p-5 space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -688,9 +1063,9 @@ export function GuildsView({
                           )}
                         </div>
                         {myGuildData.board.activeJob.goal != null && (
-                          <div className="h-2 rounded-full bg-[var(--surface)] overflow-hidden">
+                          <div className="h-2.5 theme-progress-track">
                             <div
-                              className="h-full rounded-full"
+                              className="theme-progress-fill"
                               style={{
                                 width: `${Math.min(
                                   100,
@@ -700,7 +1075,6 @@ export function GuildsView({
                                       100
                                   )
                                 )}%`,
-                                background: 'var(--gold-grad)',
                               }}
                             />
                           </div>
@@ -715,6 +1089,20 @@ export function GuildsView({
                     {Array.from({ length: 3 }).map((_, idx) => (
                       <div key={idx} className="h-52 rounded-3xl bg-[var(--card)] animate-pulse" />
                     ))}
+                  </div>
+                ) : boardError && !guildBoard ? (
+                  <div className="py-10 px-6 text-center rounded-3xl bg-[var(--card)] border border-[var(--border-soft)] space-y-3">
+                    <p className="text-sm font-semibold text-[var(--bad)]">{boardError}</p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBoardError(null);
+                        setBoardRetryTick((t) => t + 1);
+                      }}
+                      className="btn-outline-gold px-5 py-2 text-xs cursor-pointer"
+                    >
+                      Retry
+                    </button>
                   </div>
                 ) : !guildBoard || guildBoard.slips.length === 0 ? (
                   <p className="py-10 text-center text-sm text-[var(--muted)] rounded-3xl bg-[var(--card)] border border-[var(--border-soft)]">
@@ -787,10 +1175,22 @@ export function GuildsView({
                       ))}
                     </div>
                   </div>
-                ) : !guildShop ? (
-                  <p className="py-10 text-center text-sm text-[var(--muted)] rounded-3xl bg-[var(--card)] border border-[var(--border-soft)]">
-                    Unable to load this guild shop right now.
-                  </p>
+                ) : shopError || !guildShop ? (
+                  <div className="py-10 px-6 text-center rounded-3xl bg-[var(--card)] border border-[var(--border-soft)] space-y-3">
+                    <p className="text-sm font-semibold text-[var(--bad)]">
+                      {shopError || 'Unable to load this guild shop right now.'}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShopError(null);
+                        setShopRetryTick((t) => t + 1);
+                      }}
+                      className="btn-outline-gold px-5 py-2 text-xs cursor-pointer"
+                    >
+                      Retry
+                    </button>
+                  </div>
                 ) : (
                   <>
                     {/* Shop Header Banner */}
@@ -832,6 +1232,16 @@ export function GuildsView({
                       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                         {guildShop.items.map((item) => {
                           const bonuses = formatStatEntries(item.statBonuses);
+                          const levelMissing = state.signedIn && state.level < item.levelReq;
+                          const solarsShort =
+                            state.signedIn && item.buyPrice != null && state.solars < item.buyPrice
+                              ? item.buyPrice - state.solars
+                              : 0;
+                          const eligibilityNote = levelMissing
+                            ? `Requires Lv ${item.levelReq}`
+                            : solarsShort > 0
+                              ? `Need ${solarsShort.toLocaleString('en-US')} more Solars`
+                              : null;
                           return (
                             <button
                               key={item.id}
@@ -848,7 +1258,11 @@ export function GuildsView({
                                     {item.rarity}
                                     {item.slot ? ` · ${item.slot}` : ''}
                                   </span>
-                                  <span className="font-bold text-[var(--muted)] tabular-nums">
+                                  <span
+                                    className={`font-bold tabular-nums ${
+                                      levelMissing ? 'text-[var(--bad)]' : 'text-[var(--muted)]'
+                                    }`}
+                                  >
                                     Lv {item.levelReq}+
                                   </span>
                                 </div>
@@ -884,10 +1298,17 @@ export function GuildsView({
                                 )}
 
                                 <div className="flex items-center justify-between gap-2 text-xs tabular-nums">
-                                  <span className="font-extrabold text-[var(--gold-ink)]">
-                                    {item.priceLabel}
-                                  </span>
-                                  <span className="font-semibold text-[var(--muted)]">
+                                  <div className="min-w-0">
+                                    <div className="font-extrabold text-[var(--gold-ink)] truncate">
+                                      {item.priceLabel}
+                                    </div>
+                                    {eligibilityNote && (
+                                      <div className="text-[10px] font-semibold text-[var(--bad)] truncate">
+                                        {eligibilityNote}
+                                      </div>
+                                    )}
+                                  </div>
+                                  <span className="font-semibold text-[var(--muted)] shrink-0">
                                     Inspect →
                                   </span>
                                 </div>
@@ -899,6 +1320,21 @@ export function GuildsView({
                     )}
                   </>
                 )}
+              </section>
+            )}
+
+            {/* Tab 4: Live Guild Hall Chat */}
+            {detailTab === 'chat' && (
+              <section aria-label="Guild hall chat">
+                <GuildChatPanel
+                  state={state}
+                  guildId={activeGuild.id}
+                  guildName={activeGuild.name}
+                  playerStyles={playerStyles}
+                  onRequireLogin={onRequireLogin}
+                  onOpenPlayer={onOpenPlayer}
+                  onToast={onToast}
+                />
               </section>
             )}
             </div>
@@ -980,87 +1416,108 @@ export function GuildsView({
   /* ─────────────────────── MAIN GUILDS HUB VIEW ─────────────────────────── */
   return (
     <div className="space-y-6 pb-8">
-      {/* Engraved Full-Bleed Guilds Hero */}
+      {/* Structured Full-Bleed Guilds Hero */}
       <section
         aria-label="Guilds and Halls"
-        className="relative w-full overflow-hidden pt-5 sm:pt-7 pb-6 sm:pb-8"
+        className="relative w-full overflow-hidden min-h-[260px] sm:min-h-[325px] flex items-end pt-10 sm:pt-14 pb-7 sm:pb-9 border-b border-white/[0.07]"
       >
         <div
-          className="absolute inset-0 pointer-events-none"
-          style={{
-            background:
-              'radial-gradient(ellipse 68% 95% at 78% 36%, rgba(176, 132, 255, 0.2), color-mix(in srgb, var(--gold2) 10%, transparent) 46%, transparent 74%), linear-gradient(180deg, rgba(10,9,8,0.22) 0%, transparent 45%, var(--bg) 100%)',
-          }}
+          className="absolute inset-0 pointer-events-none overflow-hidden select-none"
           aria-hidden="true"
-        />
-        <GoldSwirlCrest
-          variant="violet"
-          className="absolute right-0 top-1/2 -translate-y-1/2 w-[360px] sm:w-[460px] h-auto opacity-60"
-        />
-
-        <div className="relative z-10 max-w-6xl mx-auto px-4 sm:px-6 flex flex-wrap items-end justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={onBack}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-black/55 hover:bg-black/75 backdrop-blur-md border border-white/15 text-xs font-bold text-white cursor-pointer transition-colors shrink-0"
-            >
-              <GoldIcon name="back" className="w-4 h-4 text-[var(--gold1)]" />
-              Back
-            </button>
-            <div>
-              <span className="text-[11px] font-bold uppercase tracking-[0.16em] text-[var(--gold-ink)]">
-                Halls, Perks &amp; Noticeboard
-              </span>
-              <h1 className="text-2xl sm:text-4xl font-extrabold tracking-tight">Guilds &amp; Halls</h1>
-              <p className="text-xs text-[var(--muted)] mt-0.5 tabular-nums">
-                {guilds.length > 0
-                  ? `${guilds.length} active guild halls in Astral Town`
-                  : 'Read-only guild standings, rosters, noticeboards, and armories'}
-              </p>
-            </div>
-          </div>
-
-          {/* All Guilds / My Guild mode switcher */}
+        >
           <div
-            className="inline-flex p-1 rounded-full bg-[var(--surface)]/90 backdrop-blur-md border border-[var(--border-soft)] gap-1"
-            role="tablist"
-            aria-label="Guild views"
+            className="absolute inset-y-0 right-0 w-[88%] sm:w-[58%] lg:w-[54%] overflow-hidden"
+            style={{
+              WebkitMaskImage:
+                'linear-gradient(90deg, transparent 0%, rgba(0,0,0,0.42) 18%, rgba(0,0,0,0.95) 45%, #000 84%, transparent 100%)',
+              maskImage:
+                'linear-gradient(90deg, transparent 0%, rgba(0,0,0,0.42) 18%, rgba(0,0,0,0.95) 45%, #000 84%, transparent 100%)',
+            }}
           >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === 'all'}
-              onClick={() => setMode('all')}
-              className={`px-4 py-1.5 rounded-full text-xs font-bold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
-                mode === 'all'
-                  ? 'gold-fill'
-                  : 'text-[var(--muted)] hover:text-[var(--ink)]'
-              }`}
-            >
-              All Guilds
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === 'mine'}
-              onClick={() => {
-                setMode('mine');
-                if (state.signedIn) void loadMyGuild();
-              }}
-              className={`px-4 py-1.5 rounded-full text-xs font-bold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
-                mode === 'mine'
-                  ? 'gold-fill'
-                  : 'text-[var(--muted)] hover:text-[var(--ink)]'
-              }`}
-            >
-              My Guild
-            </button>
+            <img
+              src="/assets/aistudio/902197737833372962_e00163a6.jpeg"
+              alt=""
+              loading="eager"
+              decoding="async"
+              className="w-full h-full object-cover object-[50%_38%] brightness-[0.94] contrast-[1.06]"
+            />
           </div>
+          <div
+            className="absolute inset-0"
+            style={{
+              background:
+                'linear-gradient(90deg, var(--bg) 0%, color-mix(in srgb, var(--bg) 90%, transparent) 32%, color-mix(in srgb, var(--bg) 38%, transparent) 58%, transparent 82%)',
+            }}
+          />
+          <div
+            className="absolute inset-0 bg-gradient-to-t from-[var(--bg)] via-[var(--bg)]/60 sm:via-[var(--bg)]/20 to-black/45"
+          />
+          <div
+            className="absolute inset-0"
+            style={{
+              background:
+                'radial-gradient(ellipse 56% 78% at 78% 42%, color-mix(in srgb, var(--gold2) 15%, transparent), transparent 72%)',
+            }}
+          />
+        </div>
+
+        <div className="relative z-10 w-full max-w-6xl mx-auto px-4 sm:px-6 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+          <FadeUp immediate index={0} className="max-w-lg">
+            <span className="text-[11px] font-bold uppercase tracking-[0.16em] text-[var(--gold1)] drop-shadow-[0_1px_6px_rgba(0,0,0,0.85)]">
+              Halls, Perks &amp; Noticeboard
+            </span>
+            <h1 className="text-3xl sm:text-5xl font-extrabold tracking-tight text-white drop-shadow-[0_2px_16px_rgba(0,0,0,0.92)]">
+              Guilds &amp; Halls
+            </h1>
+            <p className="text-xs sm:text-sm text-white/85 mt-1 tabular-nums drop-shadow-[0_1px_10px_rgba(0,0,0,0.85)]">
+              {guilds.length > 0
+                ? `${guilds.length} active guild halls in Astral Town`
+                : 'Read-only guild standings, rosters, noticeboards, and armories'}
+            </p>
+          </FadeUp>
+
+          {/* All Guilds / My Guild segmented switcher */}
+          <FadeUp immediate index={1}>
+            <div
+              className="inline-flex p-1 rounded-xl bg-black/65 backdrop-blur-md border border-white/12 gap-1 shrink-0"
+              role="tablist"
+              aria-label="Guild views"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === 'all'}
+                onClick={() => setMode('all')}
+                className={`px-4 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                  mode === 'all'
+                    ? 'gold-fill'
+                    : 'text-white/75 hover:text-white'
+                }`}
+              >
+                All Guilds
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === 'mine'}
+                onClick={() => {
+                  setMode('mine');
+                  if (state.signedIn) void loadMyGuild();
+                }}
+                className={`px-4 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                  mode === 'mine'
+                    ? 'gold-fill'
+                    : 'text-white/75 hover:text-white'
+                }`}
+              >
+                My Guild
+              </button>
+            </div>
+          </FadeUp>
         </div>
       </section>
 
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 space-y-6">
+      <FadeUp index={1} className="max-w-6xl mx-auto px-4 sm:px-6 space-y-6">
       {/* Mode 1: All Guilds */}
       {mode === 'all' && (
         <>
@@ -1317,9 +1774,9 @@ export function GuildsView({
                                 )}
                               </div>
                               {board.activeJob.goal != null && (
-                                <div className="h-2 rounded-full bg-[var(--surface)] overflow-hidden">
+                                <div className="h-2.5 theme-progress-track">
                                   <div
-                                    className="h-full rounded-full"
+                                    className="theme-progress-fill"
                                     style={{
                                       width: `${Math.min(
                                         100,
@@ -1329,7 +1786,6 @@ export function GuildsView({
                                             100
                                         )
                                       )}%`,
-                                      background: 'var(--gold-grad)',
                                     }}
                                   />
                                 </div>
@@ -1364,7 +1820,7 @@ export function GuildsView({
           ) : null}
         </div>
       )}
-      </div>
+      </FadeUp>
     </div>
   );
 }

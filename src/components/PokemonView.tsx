@@ -8,12 +8,15 @@ import {
   type PokemonStarter,
 } from '../data/botData';
 import type { PlayerState } from '../engine/gameRules';
+import { FadeUp } from './FadeUp';
 import { ELEMENT_META, GoldIcon, GoldSwirlCrest, PokemonArtwork } from './Icons';
 
 interface PokemonViewProps {
   state: PlayerState;
   regions: PokemonRegion[];
   starters: PokemonStarter[];
+  initialDexId?: number | null;
+  onSelectDexChange?: (dexId: number | null) => void;
   onRequireLogin: () => void;
   onBack: () => void;
 }
@@ -28,7 +31,15 @@ interface PokeApiDetail {
   stats: Array<{ name: string; value: number }>;
 }
 
-export function PokemonView({ state, regions, starters, onRequireLogin, onBack }: PokemonViewProps) {
+export function PokemonView({
+  state,
+  regions,
+  starters,
+  initialDexId = null,
+  onSelectDexChange,
+  onRequireLogin,
+  onBack,
+}: PokemonViewProps) {
   const [subTab, setSubTab] = useState<'dex' | 'league'>('dex');
   const [elementFilter, setElementFilter] = useState<'all' | ElementType>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -40,6 +51,26 @@ export function PokemonView({ state, regions, starters, onRequireLogin, onBack }
   const [searchingPoke, setSearchingPoke] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const dialogRef = useRef<HTMLDialogElement>(null);
+
+  const openPokemonModal = (next: { dexId: number; name: string; fallbackMon?: MonsterEntry } | null) => {
+    setSelectedDex(next);
+    onSelectDexChange?.(next?.dexId ?? null);
+  };
+
+  useEffect(() => {
+    if (!initialDexId) {
+      if (selectedDex) setSelectedDex(null);
+      return;
+    }
+    if (selectedDex?.dexId === initialDexId) return;
+    const localMon = SINNOH_POKEDEX_SPECIES.find((m) => m.dexId === initialDexId);
+    const starterMon = starters.find((s) => s.dexId === initialDexId);
+    setSelectedDex({
+      dexId: initialDexId,
+      name: localMon?.name ?? starterMon?.name ?? `Pokemon #${initialDexId}`,
+      fallbackMon: localMon,
+    });
+  }, [initialDexId, starters]);
 
   useEffect(() => {
     const dlg = dialogRef.current;
@@ -86,12 +117,14 @@ export function PokemonView({ state, regions, starters, onRequireLogin, onBack }
 
   const handleSearchPokeApi = async (e: React.FormEvent) => {
     e.preventDefault();
-    const q = searchQuery.trim().toLowerCase();
+    const q = searchQuery.trim().replace(/^#+/, '').toLowerCase();
     if (!q) return;
     setSearchError(null);
     try {
       setSearchingPoke(true);
-      const res = await fetch(`https://pokeapi.co/api/v2/pokemon/${encodeURIComponent(q)}`);
+      const res = await fetch(`https://pokeapi.co/api/v2/pokemon/${encodeURIComponent(q)}`, {
+        signal: AbortSignal.timeout(10_000),
+      });
       if (!res.ok) {
         setSearchError(`No Pokemon found matching "${searchQuery.trim()}".`);
         return;
@@ -112,7 +145,7 @@ export function PokemonView({ state, regions, starters, onRequireLogin, onBack }
         })),
       };
       setPokeCache((prev) => ({ ...prev, [info.id]: info }));
-      setSelectedDex({
+      openPokemonModal({
         dexId: info.id,
         name: info.name.charAt(0).toUpperCase() + info.name.slice(1),
       });
@@ -132,79 +165,71 @@ export function PokemonView({ state, regions, starters, onRequireLogin, onBack }
 
   return (
     <div className="space-y-6 pb-6">
-      {/* Engraved Full-Bleed Pokemon Hero */}
+      {/* Structured Full-Bleed Pokemon Hero */}
       <section
         aria-label="Pokemon and Sinnoh League"
-        className="relative w-full overflow-hidden pt-5 sm:pt-7 pb-6 sm:pb-8"
+        className="relative w-full overflow-hidden pt-10 sm:pt-14 pb-7 sm:pb-9 min-h-[220px] sm:min-h-[260px] flex items-end border-b border-white/[0.07]"
       >
         <div
           className="absolute inset-0 pointer-events-none"
           style={{
             background:
-              'radial-gradient(ellipse 68% 95% at 78% 36%, rgba(255, 138, 61, 0.2), rgba(79, 179, 255, 0.1) 44%, transparent 74%), linear-gradient(180deg, rgba(10,9,8,0.22) 0%, transparent 45%, var(--bg) 100%)',
+              'radial-gradient(ellipse 68% 95% at 78% 36%, rgba(255, 138, 61, 0.2), rgba(79, 179, 255, 0.1) 44%, transparent 74%), linear-gradient(180deg, rgba(10,9,8,0.16) 0%, transparent 45%, var(--bg) 100%)',
           }}
           aria-hidden="true"
         />
         <GoldSwirlCrest
           variant="ember"
-          className="absolute right-0 top-1/2 -translate-y-1/2 w-[360px] sm:w-[460px] h-auto opacity-60"
+          className="absolute right-0 top-1/2 -translate-y-1/2 w-[360px] sm:w-[460px] h-auto opacity-75"
         />
 
-        <div className="relative z-10 max-w-6xl mx-auto px-4 sm:px-6 flex flex-wrap items-end justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={onBack}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-black/55 hover:bg-black/75 backdrop-blur-md border border-white/15 text-xs font-bold text-white cursor-pointer transition-colors shrink-0"
-            >
-              <GoldIcon name="back" className="w-4 h-4 text-[var(--gold1)]" />
-              Back
-            </button>
-            <div>
-              <span className="text-[11px] font-bold uppercase tracking-[0.16em] text-[#FFAA6D]">
-                PokeAPI &amp; Sinnoh League
-              </span>
-              <h1 className="text-2xl sm:text-4xl font-extrabold tracking-tight">
-                Pokemon &amp; Sinnoh League
-              </h1>
-              <p className="text-xs text-[var(--muted)] mt-0.5">
-                Powered by PokeAPI &amp; Astral Bot Regions ({regions.length || 9} regions)
-              </p>
-            </div>
-          </div>
+        <div className="relative z-10 w-full max-w-6xl mx-auto px-4 sm:px-6 flex flex-wrap items-end justify-between gap-4">
+          <FadeUp immediate index={0}>
+            <span className="text-[11px] font-bold uppercase tracking-[0.16em] text-[#FFAA6D]">
+              PokeAPI &amp; Sinnoh League
+            </span>
+            <h1 className="text-3xl sm:text-5xl font-extrabold tracking-tight mt-0.5">
+              Pokemon &amp; Sinnoh League
+            </h1>
+            <p className="text-xs sm:text-sm text-[var(--muted)] mt-1">
+              Powered by PokeAPI &amp; Astral Bot Regions ({regions.length || 9} regions)
+            </p>
+          </FadeUp>
 
-          <div
-            className="inline-flex p-1 rounded-full bg-[var(--surface)]/90 backdrop-blur-md border border-[var(--border-soft)]"
-            role="tablist"
-            aria-label="Pokemon sections"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={subTab === 'dex'}
-              onClick={() => setSubTab('dex')}
-              className={`px-5 py-2 rounded-full text-sm font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-                subTab === 'dex' ? 'gold-fill' : 'text-[var(--muted)] hover:text-[var(--ink)]'
-              }`}
+          <FadeUp immediate index={1}>
+            <div
+              className="inline-flex p-1 rounded-xl bg-[var(--surface)]/90 backdrop-blur-md border border-[var(--border-soft)]"
+              role="tablist"
+              aria-label="Pokemon sections"
             >
-              Pokedex &amp; Starters
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={subTab === 'league'}
-              onClick={() => setSubTab('league')}
-              className={`px-5 py-2 rounded-full text-sm font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-                subTab === 'league' ? 'gold-fill' : 'text-[var(--muted)] hover:text-[var(--ink)]'
-              }`}
-            >
-              Sinnoh League ({LEAGUE_MASTERS.length})
-            </button>
-          </div>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={subTab === 'dex'}
+                onClick={() => setSubTab('dex')}
+                className={`px-4 py-2 rounded-lg text-xs sm:text-sm font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                  subTab === 'dex' ? 'gold-fill' : 'text-[var(--muted)] hover:text-[var(--ink)]'
+                }`}
+              >
+                Pokedex &amp; Starters
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={subTab === 'league'}
+                onClick={() => setSubTab('league')}
+                className={`px-4 py-2 rounded-lg text-xs sm:text-sm font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                  subTab === 'league' ? 'gold-fill' : 'text-[var(--muted)] hover:text-[var(--ink)]'
+                }`}
+              >
+                Sinnoh League ({LEAGUE_MASTERS.length})
+              </button>
+            </div>
+          </FadeUp>
         </div>
       </section>
 
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 space-y-6">
+      <FadeUp index={1} className="max-w-6xl mx-auto px-4 sm:px-6 space-y-6">
 
       {subTab === 'dex' ? (
         <div className="space-y-6">
@@ -222,7 +247,7 @@ export function PokemonView({ state, regions, starters, onRequireLogin, onBack }
                 if (!e.target.value.trim()) setSearchError(null);
               }}
               placeholder="Search any Pokemon on PokeAPI (e.g. lucario, garchomp, 448)..."
-              className="flex-1 px-4 py-2.5 rounded-full bg-[var(--card)] text-sm text-[var(--ink)] placeholder:text-[var(--muted)] border border-[var(--border-soft)]"
+              className="flex-1 px-4 py-2.5 rounded-xl bg-[var(--card)] text-sm text-[var(--ink)] placeholder:text-[var(--muted)] border border-[var(--border-soft)]"
             />
             <button
               type="submit"
@@ -260,7 +285,7 @@ export function PokemonView({ state, regions, starters, onRequireLogin, onBack }
                   <button
                     key={s.dexId}
                     type="button"
-                    onClick={() => setSelectedDex({ dexId: s.dexId, name: s.name })}
+                    onClick={() => openPokemonModal({ dexId: s.dexId, name: s.name })}
                     className="rounded-2xl bg-[var(--card)] border border-[var(--border-soft)] p-3 flex flex-col items-center text-center cursor-pointer hover:-translate-y-0.5 transition-transform"
                   >
                     <PokemonArtwork dexId={s.dexId} name={s.name} className="w-16 h-16" />
@@ -307,7 +332,7 @@ export function PokemonView({ state, regions, starters, onRequireLogin, onBack }
                   <button
                     key={mon.dexId}
                     type="button"
-                    onClick={() => setSelectedDex({ dexId: mon.dexId, name: mon.name, fallbackMon: mon })}
+                    onClick={() => openPokemonModal({ dexId: mon.dexId, name: mon.name, fallbackMon: mon })}
                     className="rounded-3xl p-4 sm:p-5 text-left relative transition-transform hover:-translate-y-0.5 cursor-pointer flex flex-col items-center overflow-hidden border border-[var(--border-soft)]"
                     style={{
                       background: `radial-gradient(circle at 50% 20%, ${meta.color}22 0%, var(--card) 72%)`,
@@ -377,13 +402,13 @@ export function PokemonView({ state, regions, starters, onRequireLogin, onBack }
       {/* PokeAPI Detail Modal */}
       <dialog
         ref={dialogRef}
-        className="gold-dialog"
+        className="gold-dialog gold-sheet-dialog"
         onClick={(e) => {
-          if (e.target === dialogRef.current) setSelectedDex(null);
+          if (e.target === dialogRef.current) openPokemonModal(null);
         }}
         onCancel={(e) => {
           e.preventDefault();
-          setSelectedDex(null);
+          openPokemonModal(null);
         }}
       >
         {selectedDex && (
@@ -391,7 +416,7 @@ export function PokemonView({ state, regions, starters, onRequireLogin, onBack }
             <div className="flex justify-end">
               <button
                 type="button"
-                onClick={() => setSelectedDex(null)}
+                onClick={() => openPokemonModal(null)}
                 aria-label="Close modal"
                 className="w-9 h-9 rounded-full bg-white/5 hover:bg-white/10 flex items-center justify-center cursor-pointer"
               >
@@ -444,12 +469,11 @@ export function PokemonView({ state, regions, starters, onRequireLogin, onBack }
                     className="grid grid-cols-[64px_1fr_36px] gap-3 items-center text-xs tabular-nums"
                   >
                     <span className="text-[#9A9283] font-semibold uppercase">{st.name}</span>
-                    <div className="h-2 rounded-full bg-[#2A2620] overflow-hidden">
+                    <div className="h-2.5 theme-progress-track">
                       <div
-                        className="h-full rounded-full"
+                        className="theme-progress-fill"
                         style={{
                           width: `${Math.min(100, Math.round((st.value / 160) * 100))}%`,
-                          background: 'var(--gold-grad)',
                         }}
                       />
                     </div>
@@ -472,12 +496,11 @@ export function PokemonView({ state, regions, starters, onRequireLogin, onBack }
                     className="grid grid-cols-[64px_1fr_36px] gap-3 items-center text-xs tabular-nums"
                   >
                     <span className="text-[#9A9283] font-semibold uppercase">{label}</span>
-                    <div className="h-2 rounded-full bg-[#2A2620] overflow-hidden">
+                    <div className="h-2.5 theme-progress-track">
                       <div
-                        className="h-full rounded-full"
+                        className="theme-progress-fill"
                         style={{
                           width: `${Math.min(100, Math.round((val / 160) * 100))}%`,
-                          background: 'var(--gold-grad)',
                         }}
                       />
                     </div>
@@ -489,7 +512,7 @@ export function PokemonView({ state, regions, starters, onRequireLogin, onBack }
           </div>
         )}
       </dialog>
-      </div>
+      </FadeUp>
     </div>
   );
 }

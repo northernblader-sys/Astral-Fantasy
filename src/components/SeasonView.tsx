@@ -4,10 +4,13 @@ import {
   canSpinCharacter,
   formatSeasonTagline,
   formatTimeRemaining,
+  getSpinConfirmationSummary,
   isCharacterClaimed,
+  safeNumber,
   type PlayerState,
 } from '../engine/gameRules';
 import { fetchBotCharacterDetail } from '../services/botApi';
+import { FadeUp } from './FadeUp';
 import {
   CharacterPortraitImg,
   GoldIcon,
@@ -22,6 +25,7 @@ interface SeasonViewProps {
   characters: CharacterEntry[];
   initialCharacterId?: string | null;
   onClearInitialCharacter?: () => void;
+  onSelectCharacterChange?: (characterId: string | null) => void;
   onSpinBanner: (
     characterId: string,
     count: number
@@ -49,6 +53,7 @@ export function SeasonView({
   characters,
   initialCharacterId,
   onClearInitialCharacter,
+  onSelectCharacterChange,
   onSpinBanner,
   onRequireLogin,
   onOpenPlayer,
@@ -59,13 +64,23 @@ export function SeasonView({
   const [selectedChar, setSelectedChar] = useState<CharacterEntry | null>(null);
   const [charDetail, setCharDetail] = useState<CharacterDetailInfo | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
-  const [spinningId, setSpinningId] = useState<string | null>(null);
+  const [spinningIds, setSpinningIds] = useState<Set<string>>(() => new Set());
+  const [pendingSpinConfirm, setPendingSpinConfirm] = useState<{
+    char: CharacterEntry;
+    count: 1 | 5;
+  } | null>(null);
   const [spinResult, setSpinResult] = useState<{
     won?: boolean;
     message: string;
     rewardLabel?: string;
   } | null>(null);
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const confirmDialogRef = useRef<HTMLDialogElement>(null);
+
+  const openCharacterModal = (char: CharacterEntry | null) => {
+    setSelectedChar(char);
+    onSelectCharacterChange?.(char?.id ?? null);
+  };
 
   useEffect(() => {
     if (!initialCharacterId) return;
@@ -74,8 +89,10 @@ export function SeasonView({
       seasonRoster.find((c) => c.id === initialCharacterId);
     if (match) {
       setSelectedChar(match);
+      onClearInitialCharacter?.();
+    } else if (characters.length > 0 || seasonRoster.length > 0) {
+      onClearInitialCharacter?.();
     }
-    onClearInitialCharacter?.();
   }, [characters, initialCharacterId, onClearInitialCharacter, seasonRoster]);
 
   const displayedCast = useMemo(() => {
@@ -135,15 +152,32 @@ export function SeasonView({
     };
   }, [selectedChar, state.settings.botApiUrl]);
 
-  const handleSpin = async (charId: string, count: number) => {
+  useEffect(() => {
+    const dlg = confirmDialogRef.current;
+    if (!dlg) return;
+    if (pendingSpinConfirm) {
+      if (!dlg.open) dlg.showModal();
+    } else if (dlg.open) {
+      dlg.close();
+    }
+  }, [pendingSpinConfirm]);
+
+  const requestSpin = (char: CharacterEntry, count: 1 | 5) => {
     if (!state.signedIn) {
-      setSelectedChar(null);
+      openCharacterModal(null);
       onRequireLogin();
       return;
     }
+    if (spinningIds.has(char.id)) return;
+    setPendingSpinConfirm({ char, count });
+  };
+
+  const executeConfirmedSpin = async (char: CharacterEntry, count: 1 | 5) => {
+    if (spinningIds.has(char.id)) return;
+    setPendingSpinConfirm(null);
+    setSpinningIds((prev) => new Set(prev).add(char.id));
     try {
-      setSpinningId(charId);
-      const res = await onSpinBanner(charId, count);
+      const res = await onSpinBanner(char.id, count);
       if (res && (res.message || res.rewardLabel)) {
         setSpinResult({
           won: res.won,
@@ -152,43 +186,35 @@ export function SeasonView({
         });
       }
     } finally {
-      setSpinningId(null);
+      setSpinningIds((prev) => {
+        const next = new Set(prev);
+        next.delete(char.id);
+        return next;
+      });
     }
   };
 
   return (
-    <div className="space-y-5 pb-6">
-      {/* Engraved Full-Bleed Season Hero */}
+    <div className="space-y-6 pb-6">
+      {/* Structured Full-Bleed Season Hero */}
       <section
         aria-label="Season header"
-        className="w-full pt-5 sm:pt-7 pb-8 sm:pb-10 min-h-[260px] sm:min-h-[320px] flex flex-col justify-between relative overflow-hidden"
+        className="w-full pt-10 sm:pt-14 pb-7 sm:pb-9 min-h-[280px] sm:min-h-[340px] flex items-end relative overflow-hidden border-b border-white/[0.07]"
       >
         <RegressorBackdropSlider align="center" />
 
-        <div className="relative z-10 w-full max-w-6xl mx-auto px-4 sm:px-6 flex-1 flex flex-col justify-between gap-8">
-          {/* Clean non-wrapping utility bar */}
-          <div className="flex items-center justify-between gap-3">
-            <button
-              type="button"
-              onClick={onBack}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-black/55 hover:bg-black/75 backdrop-blur-md border border-white/15 text-xs font-bold text-white cursor-pointer transition-colors shrink-0"
-            >
-              <GoldIcon name="back" className="w-3.5 h-3.5 text-[var(--gold1)]" />
-              Back
-            </button>
-            {season?.remainingMs ? (
-              <span className="px-3 py-1 rounded-full bg-black/60 backdrop-blur-sm border border-white/10 text-[11px] font-semibold text-white/85 tabular-nums shrink-0">
-                {formatTimeRemaining(season.remainingMs)}
-              </span>
-            ) : null}
-          </div>
-
-          <div className="space-y-4 max-w-3xl">
+        <div className="relative z-10 w-full max-w-6xl mx-auto px-4 sm:px-6 flex flex-col lg:flex-row lg:items-end justify-between gap-5">
+          <FadeUp immediate index={0} className="space-y-4 max-w-2xl">
             <div className="space-y-1.5">
-              <div className="text-[11px] font-bold uppercase tracking-[0.14em] text-[var(--gold1)]">
-                {season ? `Season ${season.number} · ${season.tag}` : 'Active Season'}
+              <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold uppercase tracking-[0.14em] text-[var(--gold1)]">
+                <span>{season ? `Season ${season.number} · ${season.tag}` : 'Active Season'}</span>
+                {season?.remainingMs ? (
+                  <span className="text-white/75 font-semibold tracking-normal normal-case tabular-nums">
+                    · {formatTimeRemaining(season.remainingMs)}
+                  </span>
+                ) : null}
               </div>
-              <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-white drop-shadow-[0_2px_12px_rgba(0,0,0,0.85)]">
+              <h1 className="text-3xl sm:text-5xl font-extrabold tracking-tight text-white drop-shadow-[0_2px_12px_rgba(0,0,0,0.85)]">
                 {season?.name ?? 'Season & Characters'}
               </h1>
               <p className="text-sm text-white/85 max-w-lg leading-snug drop-shadow-[0_1px_8px_rgba(0,0,0,0.8)]">
@@ -219,26 +245,25 @@ export function SeasonView({
                   </div>
                 </div>
 
-                <div className="h-2 rounded-full bg-white/20 overflow-hidden">
+                <div className="h-2.5 theme-progress-track">
                   <div
-                    className="h-full rounded-full transition-all duration-500"
+                    className="theme-progress-fill"
                     style={{
                       width: `${Math.min(100, season.progressPercent ?? 0)}%`,
-                      background: 'var(--gold-grad)',
                     }}
                   />
                 </div>
               </div>
             )}
-          </div>
+          </FadeUp>
         </div>
       </section>
 
-      {/* Page Switcher Tabs — lowered below the Season hero */}
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 space-y-5">
+      {/* Page Switcher Tabs */}
+      <FadeUp index={1} className="max-w-6xl mx-auto px-4 sm:px-6 space-y-5">
       <div>
         <div
-          className="w-full sm:w-auto grid grid-cols-3 sm:inline-flex p-1 rounded-full bg-[var(--card)] border border-[var(--border-soft)]"
+          className="w-full sm:w-auto grid grid-cols-3 sm:inline-flex p-1 rounded-xl bg-[var(--card)] border border-[var(--border-soft)]"
           role="tablist"
         >
           <button
@@ -343,22 +368,33 @@ export function SeasonView({
                         <p className="text-[11px] text-white/75 line-clamp-1">{c.ability}</p>
                       </div>
                       <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          disabled={spinningId === c.id}
-                          onClick={() => handleSpin(c.id, 1)}
-                          className="btn-outline-gold flex-1 py-1.5 text-xs cursor-pointer"
-                        >
-                          Spin 1×
-                        </button>
-                        <button
-                          type="button"
-                          disabled={spinningId === c.id}
-                          onClick={() => handleSpin(c.id, 5)}
-                          className="btn-gold flex-1 py-1.5 text-xs cursor-pointer"
-                        >
-                          Spin 5×
-                        </button>
+                        {(() => {
+                          const isSpinning = spinningIds.has(c.id);
+                          const unitCost = c.spinCost ?? 10;
+                          const bal = c.spinCurrency === 'solars' ? state.solars : state.gems;
+                          const canAfford1 = !state.signedIn || bal >= unitCost;
+                          const canAfford5 = !state.signedIn || bal >= unitCost * 5;
+                          return (
+                            <>
+                              <button
+                                type="button"
+                                disabled={isSpinning || !canAfford1}
+                                onClick={() => requestSpin(c, 1)}
+                                className="btn-outline-gold flex-1 py-1.5 text-xs cursor-pointer"
+                              >
+                                {isSpinning ? '...' : !canAfford1 ? `Need ${unitCost}` : 'Spin 1×'}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isSpinning || !canAfford5}
+                                onClick={() => requestSpin(c, 5)}
+                                className="btn-gold flex-1 py-1.5 text-xs cursor-pointer"
+                              >
+                                {isSpinning ? '...' : 'Spin 5×'}
+                              </button>
+                            </>
+                          );
+                        })()}
                       </div>
                     </div>
                   </div>
@@ -397,9 +433,24 @@ export function SeasonView({
             </div>
 
             {displayedCast.length === 0 ? (
-              <p className="py-12 text-center text-sm text-[var(--muted)] rounded-3xl bg-[var(--card)] border border-[var(--border-soft)]">
-                Loading characters...
-              </p>
+              charSearch.trim() ? (
+                <div className="py-12 px-4 text-center rounded-3xl bg-[var(--card)] border border-[var(--border-soft)] space-y-3">
+                  <p className="text-sm text-[var(--muted)]">
+                    No characters matched &ldquo;{charSearch.trim()}&rdquo;.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setCharSearch('')}
+                    className="btn-outline-gold px-4 py-1.5 text-xs cursor-pointer"
+                  >
+                    Clear search
+                  </button>
+                </div>
+              ) : (
+                <p className="py-12 text-center text-sm text-[var(--muted)] rounded-3xl bg-[var(--card)] border border-[var(--border-soft)]">
+                  Loading characters...
+                </p>
+              )
             ) : (
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-5">
                 {displayedCast.map((c) => {
@@ -433,7 +484,7 @@ export function SeasonView({
                     <button
                       key={c.id}
                       type="button"
-                      onClick={() => setSelectedChar(c)}
+                      onClick={() => openCharacterModal(c)}
                       className="group relative aspect-[9/16] rounded-3xl overflow-hidden text-left cursor-pointer bg-[#0a0908] transition-transform duration-300 hover:-translate-y-1"
                     >
                       <CharacterPortraitImg
@@ -455,7 +506,7 @@ export function SeasonView({
                           className="px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-full text-[9px] sm:text-[10px] font-extrabold uppercase tracking-wider bg-black/70 backdrop-blur-sm whitespace-nowrap shrink-0 leading-none"
                           style={{ color: RARITY_COLOR[c.rarity] ?? '#F7DE86' }}
                         >
-                          {'★'.repeat(Math.min(5, c.stars))}
+                          {'★'.repeat(Math.max(1, Math.min(5, Math.floor(safeNumber(c.stars, 1)))))}
                         </span>
                         <span
                           className={`px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-full text-[9px] sm:text-[10px] font-bold backdrop-blur-sm truncate max-w-[66%] whitespace-nowrap capitalize leading-none ${
@@ -566,11 +617,11 @@ export function SeasonView({
         ref={dialogRef}
         className="gold-dialog overflow-hidden p-0"
         onClick={(e) => {
-          if (e.target === dialogRef.current) setSelectedChar(null);
+          if (e.target === dialogRef.current) openCharacterModal(null);
         }}
         onCancel={(e) => {
           e.preventDefault();
-          setSelectedChar(null);
+          openCharacterModal(null);
         }}
       >
         {selectedChar && (
@@ -590,7 +641,7 @@ export function SeasonView({
               />
               <button
                 type="button"
-                onClick={() => setSelectedChar(null)}
+                onClick={() => openCharacterModal(null)}
                 aria-label="Close modal"
                 className="absolute top-4 right-4 w-9 h-9 rounded-full bg-black/65 hover:bg-black/85 text-white flex items-center justify-center cursor-pointer"
               >
@@ -602,7 +653,7 @@ export function SeasonView({
                     className="text-xs font-bold uppercase tracking-wider"
                     style={{ color: RARITY_COLOR[selectedChar.rarity] ?? '#F7DE86' }}
                   >
-                    {selectedChar.rarity} · {'★'.repeat(selectedChar.stars)}
+                    {selectedChar.rarity} · {'★'.repeat(Math.max(1, Math.min(10, Math.floor(safeNumber(selectedChar.stars, 1)))))}
                   </div>
                   <h3 className="text-2xl font-extrabold text-white mt-0.5">{selectedChar.name}</h3>
                 </div>
@@ -700,12 +751,12 @@ export function SeasonView({
                       <div className="flex gap-2.5">
                         <button
                           type="button"
-                          disabled={spinningId === selectedChar.id || (state.signedIn && !canAfford1)}
-                          onClick={() => handleSpin(selectedChar.id, 1)}
+                          disabled={spinningIds.has(selectedChar.id) || (state.signedIn && !canAfford1)}
+                          onClick={() => requestSpin(selectedChar, 1)}
                           className="btn-outline-gold flex-1 py-2.5 text-xs font-extrabold cursor-pointer"
                         >
                           {state.signedIn
-                            ? spinningId === selectedChar.id
+                            ? spinningIds.has(selectedChar.id)
                               ? 'Spinning...'
                               : !canAfford1
                                 ? `Need ${unitCost} ${currencyLabel}`
@@ -715,11 +766,11 @@ export function SeasonView({
                         {state.signedIn && (
                           <button
                             type="button"
-                            disabled={spinningId === selectedChar.id || !canAfford5}
-                            onClick={() => handleSpin(selectedChar.id, 5)}
+                            disabled={spinningIds.has(selectedChar.id) || !canAfford5}
+                            onClick={() => requestSpin(selectedChar, 5)}
                             className="btn-gold flex-1 py-2.5 text-xs font-extrabold cursor-pointer"
                           >
-                            {spinningId === selectedChar.id
+                            {spinningIds.has(selectedChar.id)
                               ? '...'
                               : `Spin 5× (${(unitCost * 5).toLocaleString('en-US')})`}
                           </button>
@@ -732,7 +783,7 @@ export function SeasonView({
                 <div className="flex gap-2.5 pt-1">
                   <button
                     type="button"
-                    onClick={() => setSelectedChar(null)}
+                    onClick={() => openCharacterModal(null)}
                     className="btn-outline-gold flex-1 py-2.5 text-sm cursor-pointer"
                   >
                     {selectedChar.owned || state.ownedCharacters.includes(selectedChar.id)
@@ -749,7 +800,113 @@ export function SeasonView({
           </div>
         )}
       </dialog>
-      </div>
+
+      {/* Pre-Spin Confirmation & Odds Drawer */}
+      <dialog
+        ref={confirmDialogRef}
+        aria-label="Confirm banner spin"
+        className="gold-dialog gold-sheet-dialog"
+        onClick={(e) => {
+          if (e.target === confirmDialogRef.current) setPendingSpinConfirm(null);
+        }}
+        onCancel={(e) => {
+          e.preventDefault();
+          setPendingSpinConfirm(null);
+        }}
+      >
+        {pendingSpinConfirm && (() => {
+          const { char, count } = pendingSpinConfirm;
+          const summary = getSpinConfirmationSummary(char, count, state);
+          const isSpinning = spinningIds.has(char.id);
+          return (
+            <div className="space-y-4">
+              <div className="sm:hidden flex justify-center -mt-2 pb-1">
+                <span className="w-10 h-1 rounded-full bg-white/20" aria-hidden="true" />
+              </div>
+
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <div className="text-[11px] font-extrabold uppercase tracking-[0.14em] text-[var(--gold-ink)]">
+                    Banner Spin Odds &amp; Confirmation
+                  </div>
+                  <h3 className="text-lg font-extrabold mt-0.5">
+                    {char.name} · {count}× Pull
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPendingSpinConfirm(null)}
+                  aria-label="Cancel spin"
+                  className="w-8 h-8 rounded-full bg-white/5 hover:bg-white/10 flex items-center justify-center cursor-pointer"
+                >
+                  <GoldIcon name="close" className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="rounded-2xl bg-[var(--surface)] border border-[var(--border-soft)] p-3.5 space-y-2 text-xs tabular-nums">
+                <div className="flex items-center justify-between">
+                  <span className="text-[var(--muted)]">Pull Cost</span>
+                  <span className="font-extrabold text-[var(--gold-ink)]">
+                    {summary.totalCost.toLocaleString('en-US')} {summary.currencyLabel}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-[var(--muted)]">Current Balance</span>
+                  <span className="font-bold text-[var(--ink)]">
+                    {summary.currentBalance.toLocaleString('en-US')} {summary.currencyLabel}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between pt-1.5 border-t border-white/[0.06]">
+                  <span className="text-[var(--muted)]">Balance After Pull</span>
+                  <span
+                    className={`font-extrabold ${
+                      summary.canAfford ? 'text-[var(--ok)]' : 'text-[var(--bad)]'
+                    }`}
+                  >
+                    {summary.balanceAfter.toLocaleString('en-US')} {summary.currencyLabel}
+                  </span>
+                </div>
+                {char.spinsLeft != null && (
+                  <div className="flex items-center justify-between">
+                    <span className="text-[var(--muted)]">Banner Spins Left</span>
+                    <span className="font-bold text-[var(--ink)]">
+                      {char.spinsLeft}{char.maxSpins ? ` / ${char.maxSpins}` : ''}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              <div className="rounded-2xl bg-[var(--panel)] border border-[var(--gold2)]/25 px-3.5 py-2.5 text-xs text-[var(--muted)] leading-relaxed">
+                <strong className="text-[var(--gold-ink)] capitalize">{char.rarity} Banner Odds:</strong>{' '}
+                {char.exclusive
+                  ? 'Limited exclusive slot — winning locks the hero directly to your roster and grants bonus Pass XP on non-jackpot pulls.'
+                  : 'Every pull rolls for the featured hero or grants Solar/Pass XP consolation rewards on near-misses.'}
+              </div>
+
+              <div className="flex gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setPendingSpinConfirm(null)}
+                  className="btn-outline-gold flex-1 py-2.5 text-xs font-bold cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={!summary.canAfford || isSpinning}
+                  onClick={() => void executeConfirmedSpin(char, count)}
+                  className="btn-gold flex-1 py-2.5 text-xs font-extrabold cursor-pointer"
+                >
+                  {isSpinning
+                    ? 'Spinning...'
+                    : `Confirm ${count}× Spin (${summary.totalCost.toLocaleString('en-US')} ${summary.currencyLabel})`}
+                </button>
+              </div>
+            </div>
+          );
+        })()}
+      </dialog>
+      </FadeUp>
     </div>
   );
 }
